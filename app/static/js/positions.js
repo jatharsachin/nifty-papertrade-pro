@@ -5,6 +5,7 @@ export class PositionsController {
     this.onChanged = onChanged;
     this.positions = [];
     this.orders = [];
+    this._renderedPosKey = "";
     this.posTbody = document.getElementById("positions-tbody");
     this.ordTbody = document.getElementById("orders-tbody");
     this.posCount = document.getElementById("pos-count");
@@ -114,38 +115,58 @@ export class PositionsController {
     let totalMtm = 0;
 
     if (this.positions.length === 0) {
+      this._renderedPosKey = "";
       this.posTbody.innerHTML = '<tr><td colspan="7" class="text-center py-6 text-slate-500">No active positions</td></tr>';
       this.totalMtmEl.textContent = "MTM: ₹0.00";
       this.totalMtmEl.className = "text-xs font-bold tabular-nums text-slate-300";
       return;
     }
 
-    this.posTbody.innerHTML = this.positions
-      .map((p) => {
-        totalMtm += Number(p.unrealized_pnl || 0);
-        const mtmCls = p.unrealized_pnl >= 0 ? "text-up" : "text-down";
-        const sideCls = p.side === "BUY" ? "text-emerald-400" : "text-red-400";
-        const slTxt = p.sl_price ? p.sl_price.toFixed(2) : "-";
-        const tgtTxt = p.target_price ? p.target_price.toFixed(2) : "-";
-        return `
-          <tr class="oc-row">
-            <td>
-              <span class="font-semibold text-white">${p.strike} ${p.option_type}</span>
-              <span class="text-[10px] ${sideCls} font-bold ml-1">${p.side}</span>
-            </td>
-            <td>${p.qty} <span class="text-[10px] text-slate-400">(${p.lots}L)</span></td>
-            <td>${p.avg_price.toFixed(2)}</td>
-            <td class="font-semibold text-white">${p.ltp.toFixed(2)}</td>
-            <td class="text-[11px] text-slate-300">${slTxt} / ${tgtTxt}</td>
-            <td class="font-bold ${mtmCls}">${fmtINR(p.unrealized_pnl)}</td>
-            <td class="text-right space-x-1">
-              <button class="btn-micro bg-[#262c3d] text-slate-200" data-pos-action="MODIFY" data-id="${p.id}">SL/Tgt</button>
-              <button class="btn-micro bg-red-600/80 text-white" data-pos-action="EXIT" data-id="${p.id}">Exit</button>
-            </td>
-          </tr>
-        `;
-      })
-      .join("");
+    const key = this.positions
+      .map((p) => `${p.id}:${p.qty}:${p.avg_price}:${p.sl_price ?? ""}:${p.target_price ?? ""}`)
+      .join("|");
+
+    if (key !== this._renderedPosKey) {
+      this._renderedPosKey = key;
+      this.posTbody.innerHTML = this.positions
+        .map((p) => {
+          const mtmCls = p.unrealized_pnl >= 0 ? "text-up" : "text-down";
+          const sideCls = p.side === "BUY" ? "text-emerald-400" : "text-red-400";
+          const slTxt = p.sl_price ? p.sl_price.toFixed(2) : "-";
+          const tgtTxt = p.target_price ? p.target_price.toFixed(2) : "-";
+          return `
+            <tr class="oc-row" data-pos-id="${p.id}">
+              <td>
+                <span class="font-semibold text-white">${p.strike} ${p.option_type}</span>
+                <span class="text-[10px] ${sideCls} font-bold ml-1">${p.side}</span>
+              </td>
+              <td>${p.qty} <span class="text-[10px] text-slate-400">(${p.lots}L)</span></td>
+              <td>${p.avg_price.toFixed(2)}</td>
+              <td class="font-semibold text-white" data-f="pos-ltp">${p.ltp.toFixed(2)}</td>
+              <td class="text-[11px] text-slate-300">${slTxt} / ${tgtTxt}</td>
+              <td class="font-bold ${mtmCls}" data-f="pos-mtm">${fmtINR(p.unrealized_pnl)}</td>
+              <td class="text-right space-x-1">
+                <button class="btn-micro bg-[#262c3d] text-slate-200" data-pos-action="MODIFY" data-id="${p.id}">SL/Tgt</button>
+                <button class="btn-micro bg-red-600/80 text-white" data-pos-action="EXIT" data-id="${p.id}">Exit</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+    }
+
+    for (const p of this.positions) {
+      totalMtm += Number(p.unrealized_pnl || 0);
+      const tr = this.posTbody.querySelector(`tr[data-pos-id="${p.id}"]`);
+      if (!tr) continue;
+      const ltpEl = tr.querySelector('[data-f="pos-ltp"]');
+      const mtmEl = tr.querySelector('[data-f="pos-mtm"]');
+      if (ltpEl) ltpEl.textContent = p.ltp.toFixed(2);
+      if (mtmEl) {
+        mtmEl.textContent = fmtINR(p.unrealized_pnl);
+        mtmEl.className = `font-bold ${p.unrealized_pnl >= 0 ? "text-up" : "text-down"}`;
+      }
+    }
 
     this.totalMtmEl.textContent = `MTM: ${fmtINR(totalMtm)}`;
     this.totalMtmEl.className = `text-xs font-bold tabular-nums ${totalMtm >= 0 ? "text-up" : "text-down"}`;

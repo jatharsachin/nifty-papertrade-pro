@@ -156,7 +156,7 @@ export class OptionChainController {
               </td>
               <td class="${ceItm}">
                 <div class="flex items-center justify-end gap-2">
-                  <div class="flex items-center gap-0.5 opacity-25 group-hover:opacity-100 transition-opacity">
+                  <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">B</button>
                     <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">S</button>
                     <button class="btn-micro bg-slate-700 text-slate-200 !py-0 !px-1.5" data-action="CHART" data-symbol="${ce.symbol}">C</button>
@@ -168,7 +168,7 @@ export class OptionChainController {
               <td class="text-left ${peItm}">
                 <div class="flex items-center justify-start gap-2">
                   <span class="font-semibold text-white min-w-[54px]" data-f="pe-ltp">${Number(pe.ltp || 0).toFixed(2)}</span>
-                  <div class="flex items-center gap-0.5 opacity-25 group-hover:opacity-100 transition-opacity">
+                  <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">B</button>
                     <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">S</button>
                     <button class="btn-micro bg-slate-700 text-slate-200 !py-0 !px-1.5" data-action="CHART" data-symbol="${pe.symbol}">C</button>

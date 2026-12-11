@@ -8,121 +8,133 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
-<body class="h-screen flex flex-col bg-[#06090f] text-slate-100 overflow-hidden">
+<body class="min-h-screen flex flex-col bg-[#080c14] text-slate-100">
 
-  <!-- TOP HEADER BAR (48px) -->
-  <header class="h-12 shrink-0 bg-[#0a0f18] border-b border-white/[0.08] px-3 flex items-center justify-between gap-3 z-30">
-    <div class="flex items-center gap-3 min-w-0">
-      <div class="flex items-center gap-2 shrink-0">
-        <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-xs">NP</div>
-        <span class="font-bold text-sm tracking-tight hidden sm:inline">NIFTY <span class="text-blue-400">PRO</span></span>
+  <!-- CLEAN MODERN TOP NAVBAR (NOT CRAMPED) -->
+  <header class="bg-[#0c121e]/90 backdrop-blur-md border-b border-slate-800/80 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-6">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-xs shadow-lg shadow-blue-500/25">NP</div>
+        <div>
+          <div class="font-bold text-sm tracking-tight text-white">NIFTY <span class="text-blue-400">PaperTrade</span></div>
+          <div class="text-[10px] text-slate-400">Fyers Realtime Terminal</div>
+        </div>
       </div>
 
-      <button id="btn-fyers-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 shrink-0">
+      <!-- PILL NAVIGATION -->
+      <nav class="flex items-center gap-1 bg-[#080c14] p-1 rounded-full border border-slate-800">
+        <button id="nav-terminal" class="nav-pill active">Trade &amp; Chart</button>
+        <button id="nav-chain" class="nav-pill">Option Chain</button>
+        <button id="nav-journal" class="nav-pill">Journal</button>
+        <button id="nav-storage" class="nav-pill">Storage</button>
+      </nav>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5">
+      <button id="btn-fyers-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition">
         <span id="ws-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
         <span id="feed-badge">CONNECT FYERS</span>
       </button>
-
-      <div class="hidden md:flex items-center gap-4 border-l border-white/[0.08] pl-3 tabular-nums">
-        <div class="flex items-baseline gap-1.5">
-          <span class="text-[10px] text-slate-400 uppercase">NIFTY</span>
-          <span id="hdr-spot" class="text-sm font-bold text-white">--</span>
-          <span id="hdr-spot-chg" class="text-[11px] font-semibold">--</span>
-        </div>
-        <div class="text-xs"><span class="text-slate-400">ATM</span> <strong id="hdr-atm" class="text-blue-400">--</strong></div>
-        <div class="text-xs"><span class="text-slate-400">PCR</span> <strong id="hdr-pcr">--</strong></div>
-        <select id="expiry-select" class="bg-[#0e1420] border border-white/10 rounded px-2 py-0.5 text-[11px] text-white"></select>
-      </div>
-    </div>
-
-    <div class="flex items-center gap-3 tabular-nums shrink-0">
-      <div class="hidden lg:flex items-center gap-4 text-xs bg-[#0e1420] border border-white/[0.08] rounded-lg px-3 py-1">
-        <div><span class="text-slate-400">Avail:</span> <strong id="hdr-avail-margin" class="text-white">--</strong></div>
-        <div><span class="text-slate-400">Blocked:</span> <strong id="hdr-blocked-margin" class="text-slate-300">--</strong></div>
-        <div><span class="text-slate-400">P&amp;L:</span> <strong id="hdr-day-pnl">--</strong></div>
-        <div class="hidden xl:block"><span class="text-slate-400">Charges:</span> <span id="hdr-charges" class="text-slate-400">--</span></div>
-      </div>
-      <span id="kill-switch-badge" class="hidden px-2 py-0.5 text-[10px] font-bold rounded bg-red-600/25 text-red-400 border border-red-500/40">KILL SWITCH</span>
-      <button id="btn-exit-all" class="px-3 py-1.5 rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition">EXIT ALL</button>
-      <button id="btn-risk" class="px-2.5 py-1.5 rounded-md bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-xs">Risk</button>
-      <button id="btn-reset-acct" class="px-2.5 py-1.5 rounded-md bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-xs text-amber-400">Reset</button>
+      <span id="kill-switch-badge" class="hidden px-2.5 py-1 text-xs font-bold rounded-full bg-red-600/25 text-red-400 border border-red-500/40">KILL SWITCH</span>
+      <button id="btn-exit-all" class="px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg shadow-red-600/20 transition">EXIT ALL</button>
+      <button id="btn-risk" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs font-medium">Risk</button>
+      <button id="btn-reset-acct" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-amber-400">Reset</button>
     </div>
   </header>
 
-  <!-- APP BODY: LEFT RAIL + MAIN WORKSPACE + RIGHT ORDER DOCK -->
-  <div class="flex-1 flex min-h-0 overflow-hidden">
+  <!-- MAIN BREATHABLE CONTAINER -->
+  <div class="max-w-[1600px] w-full mx-auto px-4 lg:px-6 py-5 space-y-5 flex-1">
 
-    <!-- LEFT ICON NAVIGATION RAIL (52px) -->
-    <aside class="w-13 shrink-0 bg-[#0a0f18] border-r border-white/[0.08] p-1.5 flex flex-col items-center gap-2">
-      <button id="nav-terminal" class="nav-rail-btn active" title="Chart & Positions">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8M17 7h4v4"/></svg>
-      </button>
-      <button id="nav-chain" class="nav-rail-btn" title="Option Chain">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
-      </button>
-      <button id="nav-journal" class="nav-rail-btn" title="Trade Journal & P&L">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-6m4 6V7m4 10v-4M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-      </button>
-      <button id="nav-storage" class="nav-rail-btn" title="Database & Trade Storage">
-        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
-      </button>
-    </aside>
-
-    <!-- CENTER WORKSPACE -->
-    <main class="flex-1 flex flex-col min-w-0 min-h-0 p-2 gap-2 overflow-hidden">
-
-      <!-- FYERS CONNECT BANNER (HIDDEN ONCE LIVE) -->
-      <div id="fyers-connect-banner" class="hidden shrink-0 pro-card px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-[#0e1626] border-blue-500/30">
-        <div class="flex items-center gap-3">
-          <span class="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center font-bold">⚡</span>
-          <div>
-            <div class="text-xs font-bold text-white">Connect Fyers API v3 for Live NIFTY 50 Data</div>
-            <div id="fyers-banner-msg" class="text-[11px] text-slate-400">Real-time Spot, Option Chain &amp; Charts stream directly from Fyers API v3.</div>
-          </div>
+    <!-- KPI METRIC CARDS STRIP -->
+    <section class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3.5 tabular-nums">
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">NIFTY 50 Spot</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="hdr-spot" class="text-lg font-bold text-white">--</span>
+          <span id="hdr-spot-chg" class="text-xs font-semibold">--</span>
         </div>
-        <button id="btn-connect-fyers-main" class="px-3.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">Connect Fyers OAuth</button>
       </div>
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">ATM / PCR</div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span id="hdr-atm" class="text-lg font-bold text-blue-400">--</span>
+          <span class="text-xs text-slate-400">PCR <strong id="hdr-pcr" class="text-slate-200">--</strong></span>
+        </div>
+      </div>
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">Active Expiry</div>
+        <select id="expiry-select" class="mt-1.5 w-full bg-[#080c14] border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"></select>
+      </div>
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">Available Margin</div>
+        <div id="hdr-avail-margin" class="mt-1 text-lg font-bold text-white">--</div>
+      </div>
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">Blocked Margin</div>
+        <div id="hdr-blocked-margin" class="mt-1 text-lg font-bold text-slate-300">--</div>
+      </div>
+      <div class="pro-card p-3.5">
+        <div class="text-[11px] text-slate-400 uppercase tracking-wider">Net Day P&amp;L</div>
+        <div class="mt-1 flex items-baseline justify-between">
+          <span id="hdr-day-pnl" class="text-lg font-bold">--</span>
+          <span id="hdr-charges" class="text-[11px] text-slate-400">--</span>
+        </div>
+      </div>
+    </section>
 
-      <!-- VIEW 1: TERMINAL (CHART + POSITIONS/ORDERS DOCK) -->
-      <div id="view-terminal" class="flex-1 flex flex-col gap-2 min-h-0">
+    <!-- FYERS CONNECT BANNER -->
+    <div id="fyers-connect-banner" class="hidden pro-card p-4 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-blue-950/40 to-slate-900 border-blue-500/30">
+      <div class="flex items-center gap-3.5">
+        <span class="w-10 h-10 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center text-lg">⚡</span>
+        <div>
+          <div class="text-sm font-bold text-white">Connect Fyers API v3 for Live NIFTY 50 Data</div>
+          <div id="fyers-banner-msg" class="text-xs text-slate-400">Real-time Spot, Option Chain &amp; Charts stream directly from Fyers API v3.</div>
+        </div>
+      </div>
+      <button id="btn-connect-fyers-main" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-lg shadow-blue-600/25">Connect Fyers OAuth</button>
+    </div>
+
+    <!-- VIEW 1: TRADE & CHART -->
+    <div id="view-terminal" class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div class="lg:col-span-8 space-y-5">
         <!-- CHART CARD -->
-        <div class="pro-card flex-1 flex flex-col min-h-[260px] overflow-hidden">
-          <div class="px-3 py-1.5 border-b border-white/[0.08] flex items-center justify-between bg-[#111827] shrink-0">
-            <div class="flex items-center gap-2.5">
-              <span id="chart-symbol-label" class="text-xs font-bold text-white mono">NSE:NIFTY50-INDEX</span>
-              <span id="chart-ltp-label" class="text-xs font-bold text-emerald-400 tabular-nums">--</span>
+        <div class="pro-card overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <span id="chart-symbol-label" class="text-sm font-bold text-white mono">NSE:NIFTY50-INDEX</span>
+              <span id="chart-ltp-label" class="text-sm font-bold text-emerald-400 tabular-nums">--</span>
             </div>
-            <div class="flex items-center gap-1.5">
-              <div class="flex bg-[#06090f] rounded p-0.5 border border-white/10" id="tf-group">
-                <button data-tf="1" class="tf-btn px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-600 text-white">1m</button>
-                <button data-tf="3" class="tf-btn px-2 py-0.5 rounded text-[11px] font-semibold text-slate-400 hover:text-white">3m</button>
-                <button data-tf="5" class="tf-btn px-2 py-0.5 rounded text-[11px] font-semibold text-slate-400 hover:text-white">5m</button>
-                <button data-tf="15" class="tf-btn px-2 py-0.5 rounded text-[11px] font-semibold text-slate-400 hover:text-white">15m</button>
+            <div class="flex items-center gap-2">
+              <div class="flex bg-[#080c14] rounded-lg p-1 border border-slate-800" id="tf-group">
+                <button data-tf="1" class="tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white">1m</button>
+                <button data-tf="3" class="tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white">3m</button>
+                <button data-tf="5" class="tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white">5m</button>
+                <button data-tf="15" class="tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white">15m</button>
               </div>
-              <button id="btn-chart-spot" class="px-2 py-1 rounded bg-[#141c2c] border border-white/10 text-[11px] text-slate-300 hover:text-white">NIFTY Spot</button>
+              <button id="btn-chart-spot" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-slate-200 hover:bg-slate-700">NIFTY Spot</button>
             </div>
           </div>
-          <div id="tv-chart-container" class="flex-1 w-full min-h-0"></div>
+          <div id="tv-chart-container" class="h-[400px] w-full"></div>
         </div>
 
-        <!-- BOTTOM POSITIONS & ORDERS DOCK -->
-        <div class="pro-card h-[230px] shrink-0 flex flex-col overflow-hidden">
-          <div class="px-3 py-1.5 border-b border-white/[0.08] flex items-center justify-between bg-[#111827] shrink-0">
-            <div class="flex items-center gap-1.5">
-              <button id="pos-tab-active" class="px-2.5 py-1 rounded text-xs font-semibold bg-blue-600 text-white">Positions (<span id="pos-count">0</span>)</button>
-              <button id="pos-tab-orders" class="px-2.5 py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#1b253a]">Orders (<span id="ord-count">0</span>)</button>
+        <!-- POSITIONS & ORDERS CARD (NATURAL HEIGHT, NO CRAMPED SCROLL TRAP) -->
+        <div class="pro-card overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <button id="pos-tab-active" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white">Positions (<span id="pos-count">0</span>)</button>
+              <button id="pos-tab-orders" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800">Orders (<span id="ord-count">0</span>)</button>
             </div>
-            <span id="pos-total-mtm" class="text-xs font-bold tabular-nums">MTM: ₹0.00</span>
+            <span id="pos-total-mtm" class="text-sm font-bold tabular-nums">MTM: ₹0.00</span>
           </div>
-          <div id="panel-positions" class="flex-1 overflow-auto">
+          <div id="panel-positions" class="overflow-x-auto">
             <table class="w-full text-left oc-table tabular-nums">
               <thead>
                 <tr><th>Contract</th><th>Qty</th><th>Avg</th><th>LTP</th><th>SL / Tgt</th><th>MTM</th><th class="text-right">Action</th></tr>
               </thead>
-              <tbody id="positions-tbody"><tr><td colspan="7" class="text-center py-6 text-slate-500">No active positions</td></tr></tbody>
+              <tbody id="positions-tbody"><tr><td colspan="7" class="text-center py-8 text-slate-500">No active positions</td></tr></tbody>
             </table>
           </div>
-          <div id="panel-orders" class="hidden flex-1 overflow-auto">
+          <div id="panel-orders" class="hidden overflow-x-auto">
             <table class="w-full text-left oc-table tabular-nums">
               <thead>
                 <tr><th>Contract</th><th>Type</th><th>Qty</th><th>Price</th><th>Status</th><th class="text-right">Action</th></tr>
@@ -133,126 +145,29 @@
         </div>
       </div>
 
-      <!-- VIEW 2: FULL-HEIGHT OPTION CHAIN -->
-      <div id="view-chain" class="hidden flex-1 pro-card flex flex-col min-h-0 overflow-hidden">
-        <div class="px-3 py-2 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#111827] shrink-0">
-          <div class="text-xs font-bold text-white">NIFTY 50 Live Option Chain</div>
-          <div class="flex items-center gap-3 text-xs">
-            <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
-              <span>CE/PE OI:</span>
-              <div class="w-24 h-2 rounded-full bg-[#1e2736] overflow-hidden flex">
-                <div id="oi-bar-ce-pct" class="bg-emerald-500 h-full" style="width: 50%"></div>
-                <div id="oi-bar-pe-pct" class="bg-red-500 h-full" style="width: 50%"></div>
-              </div>
-            </div>
-            <select id="strike-range-select" class="bg-[#06090f] border border-white/10 rounded px-2 py-0.5 text-[11px] text-slate-200">
-              <option value="6">±6 Strikes</option>
-              <option value="10" selected>±10 Strikes</option>
-              <option value="99">All Strikes</option>
-            </select>
-            <label class="flex items-center gap-1.5 cursor-pointer text-[11px] text-slate-300">
-              <input id="toggle-greeks" type="checkbox" checked class="accent-blue-500" />
-              <span>Greeks</span>
-            </label>
-          </div>
-        </div>
-        <div class="flex-1 overflow-auto">
-          <table class="w-full text-right oc-table tabular-nums border-collapse">
-            <thead>
-              <tr>
-                <th class="text-left">CE OI</th>
-                <th class="greek-col">IV</th>
-                <th class="greek-col">Δ</th>
-                <th class="greek-col">Θ</th>
-                <th>CE LTP</th>
-                <th class="text-center">Trade</th>
-                <th class="text-center bg-[#1b253a] text-white">Strike</th>
-                <th class="text-center">Trade</th>
-                <th>PE LTP</th>
-                <th class="greek-col">Θ</th>
-                <th class="greek-col">Δ</th>
-                <th class="greek-col">IV</th>
-                <th>PE OI</th>
-              </tr>
-            </thead>
-            <tbody id="oc-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- VIEW 3: TRADE JOURNAL -->
-      <div id="view-journal" class="hidden flex-1 pro-card flex flex-col min-h-0 overflow-hidden">
-        <div class="p-3 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#111827] shrink-0">
-          <div class="flex items-center gap-6 tabular-nums text-xs">
-            <div><span class="text-slate-400">Trades:</span> <strong id="j-total" class="text-white">0</strong></div>
-            <div><span class="text-slate-400">Win Rate:</span> <strong id="j-winrate" class="text-emerald-400">0%</strong></div>
-            <div><span class="text-slate-400">Profit Factor:</span> <strong id="j-pf" class="text-white">0</strong></div>
-            <div><span class="text-slate-400">Net P&amp;L:</span> <strong id="j-netpnl">₹0.00</strong></div>
-          </div>
-          <a href="/api/trading/journal/csv" class="px-3 py-1 rounded bg-blue-600/20 border border-blue-500/40 text-blue-400 text-xs font-semibold hover:bg-blue-600/30">Export CSV</a>
-        </div>
-        <div class="flex-1 overflow-auto">
-          <table class="w-full text-left oc-table tabular-nums">
-            <thead>
-              <tr><th>Contract</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Charges</th><th>Net P&amp;L</th><th>Reason</th></tr>
-            </thead>
-            <tbody id="journal-tbody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- VIEW 4: DATABASE & STORAGE INFO -->
-      <div id="view-storage" class="hidden flex-1 pro-card p-6 overflow-auto">
-        <h2 class="text-base font-bold text-white mb-1">Local Trade Storage (SQLite WAL)</h2>
-        <p class="text-xs text-slate-400 mb-5">Every order, open position, closed trade, Fyers token, and risk setting is saved persistently on your disk.</p>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl">
-          <div class="p-4 rounded-lg bg-[#06090f] border border-white/10">
-            <div class="text-[11px] text-slate-400 uppercase">Database File Path</div>
-            <div id="st-db-path" class="text-xs font-semibold text-blue-400 mono mt-1 break-all">--</div>
-          </div>
-          <div class="p-4 rounded-lg bg-[#06090f] border border-white/10">
-            <div class="text-[11px] text-slate-400 uppercase">Database Size</div>
-            <div id="st-db-size" class="text-lg font-bold text-white mono mt-1">--</div>
-          </div>
-          <div class="p-4 rounded-lg bg-[#06090f] border border-white/10">
-            <div class="text-[11px] text-slate-400 uppercase">Total Orders Stored</div>
-            <div id="st-orders" class="text-lg font-bold text-white mono mt-1">0</div>
-          </div>
-          <div class="p-4 rounded-lg bg-[#06090f] border border-white/10">
-            <div class="text-[11px] text-slate-400 uppercase">Closed Trades in Journal</div>
-            <div id="st-trades" class="text-lg font-bold text-emerald-400 mono mt-1">0</div>
-          </div>
-        </div>
-        <div class="mt-5">
-          <a href="/api/trading/journal/csv" class="inline-block px-4 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold">Download Full Trade History (.CSV)</a>
-        </div>
-      </div>
-    </main>
-
-    <!-- PERSISTENT RIGHT ORDER TICKET (330px) -->
-    <aside class="w-[330px] shrink-0 bg-[#0a0f18] border-l border-white/[0.08] p-3 flex flex-col justify-between overflow-y-auto">
-      <div>
-        <div class="flex items-center justify-between pb-2.5 mb-3 border-b border-white/[0.08]">
+      <!-- CLEAN ORDER TICKET -->
+      <div class="lg:col-span-4 pro-card p-5">
+        <div class="flex items-center justify-between pb-3.5 mb-4 border-b border-slate-800">
           <div class="min-w-0 pr-2">
-            <span class="text-[10px] uppercase tracking-wider text-slate-400 block">Order Ticket</span>
-            <span id="ord-symbol-display" class="text-xs font-bold text-white truncate block">Select Strike from Chain</span>
+            <span class="text-[11px] uppercase tracking-wider text-slate-400 block">Order Ticket</span>
+            <span id="ord-symbol-display" class="text-sm font-bold text-white truncate block mt-0.5">Select Strike from Chain</span>
           </div>
           <div class="text-right tabular-nums shrink-0">
-            <span class="text-[10px] uppercase text-slate-400 block">LTP</span>
-            <span id="ord-ltp-display" class="text-sm font-bold text-emerald-400">--</span>
+            <span class="text-[11px] uppercase text-slate-400 block">Live LTP</span>
+            <span id="ord-ltp-display" class="text-lg font-bold text-emerald-400">--</span>
           </div>
         </div>
 
-        <form id="order-form" class="space-y-3">
-          <div class="grid grid-cols-2 gap-1 bg-[#06090f] p-1 rounded-lg border border-white/10">
-            <button type="button" id="btn-side-buy" class="py-1.5 rounded-md font-bold text-xs bg-emerald-600 text-white">BUY</button>
-            <button type="button" id="btn-side-sell" class="py-1.5 rounded-md font-bold text-xs text-slate-400 hover:text-white">SELL</button>
+        <form id="order-form" class="space-y-4">
+          <div class="grid grid-cols-2 gap-1.5 bg-[#080c14] p-1 rounded-xl border border-slate-800">
+            <button type="button" id="btn-side-buy" class="py-2 rounded-lg font-bold text-xs bg-emerald-600 text-white">BUY</button>
+            <button type="button" id="btn-side-sell" class="py-2 rounded-lg font-bold text-xs text-slate-400 hover:text-white">SELL</button>
           </div>
 
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 gap-3">
             <div>
-              <label class="block text-[11px] text-slate-400 mb-1">Order Type</label>
-              <select id="ord-type" class="w-full px-2 py-1.5 rounded bg-[#06090f] border border-white/10 text-xs text-white">
+              <label class="block text-xs text-slate-400 mb-1.5">Order Type</label>
+              <select id="ord-type" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white">
                 <option value="MARKET">MARKET</option>
                 <option value="LIMIT">LIMIT</option>
                 <option value="SL">SL</option>
@@ -260,72 +175,160 @@
               </select>
             </div>
             <div>
-              <label class="block text-[11px] text-slate-400 mb-1">Lots (<span id="ord-qty-label" class="text-white font-semibold">75</span>)</label>
+              <label class="block text-xs text-slate-400 mb-1.5">Lots (<span id="ord-qty-label" class="text-white font-semibold">75</span> Qty)</label>
               <div class="flex items-center">
-                <button type="button" id="btn-lots-dec" class="px-2.5 py-1.5 bg-[#141c2c] border border-white/10 rounded-l text-xs font-bold">-</button>
-                <input id="ord-lots" type="number" min="1" max="200" value="1" class="w-full text-center py-1.5 bg-[#06090f] border-y border-white/10 text-xs text-white tabular-nums" />
-                <button type="button" id="btn-lots-inc" class="px-2.5 py-1.5 bg-[#141c2c] border border-white/10 rounded-r text-xs font-bold">+</button>
+                <button type="button" id="btn-lots-dec" class="px-3 py-2 bg-slate-800 border border-slate-700 rounded-l-xl text-xs font-bold">-</button>
+                <input id="ord-lots" type="number" min="1" max="200" value="1" class="w-full text-center py-2 bg-[#080c14] border-y border-slate-700 text-xs text-white tabular-nums" />
+                <button type="button" id="btn-lots-inc" class="px-3 py-2 bg-slate-800 border border-slate-700 rounded-r-xl text-xs font-bold">+</button>
               </div>
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5">
-            <button type="button" data-quick-lot="1" class="quick-lot-btn flex-1 py-1 rounded bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-[11px]">1L</button>
-            <button type="button" data-quick-lot="2" class="quick-lot-btn flex-1 py-1 rounded bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-[11px]">2L</button>
-            <button type="button" data-quick-lot="5" class="quick-lot-btn flex-1 py-1 rounded bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-[11px]">5L</button>
-            <button type="button" data-quick-lot="10" class="quick-lot-btn flex-1 py-1 rounded bg-[#141c2c] hover:bg-[#1b253a] border border-white/10 text-[11px]">10L</button>
+          <div class="flex items-center gap-2">
+            <button type="button" data-quick-lot="1" class="quick-lot-btn flex-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs">1L</button>
+            <button type="button" data-quick-lot="2" class="quick-lot-btn flex-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs">2L</button>
+            <button type="button" data-quick-lot="5" class="quick-lot-btn flex-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs">5L</button>
+            <button type="button" data-quick-lot="10" class="quick-lot-btn flex-1 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-xs">10L</button>
           </div>
 
-          <div id="ord-price-row" class="hidden grid grid-cols-2 gap-2">
+          <div id="ord-price-row" class="hidden grid grid-cols-2 gap-3">
             <div id="wrap-limit-px">
-              <label class="block text-[11px] text-slate-400 mb-1">Limit Price</label>
-              <input id="ord-price" type="number" step="0.05" class="w-full px-2 py-1.5 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-xs text-slate-400 mb-1">Limit Price</label>
+              <input id="ord-price" type="number" step="0.05" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
             <div id="wrap-trig-px" class="hidden">
-              <label class="block text-[11px] text-slate-400 mb-1">Trigger</label>
-              <input id="ord-trigger" type="number" step="0.05" class="w-full px-2 py-1.5 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-xs text-slate-400 mb-1">Trigger</label>
+              <input id="ord-trigger" type="number" step="0.05" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
             <div id="wrap-trail-off" class="hidden">
-              <label class="block text-[11px] text-slate-400 mb-1">Trail Offset</label>
-              <input id="ord-trail" type="number" step="0.05" class="w-full px-2 py-1.5 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-xs text-slate-400 mb-1">Trail Offset</label>
+              <input id="ord-trail" type="number" step="0.05" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
           </div>
 
-          <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/[0.08]">
+          <div class="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800">
             <div>
-              <label class="block text-[10px] text-slate-400 mb-1">SL</label>
-              <input id="ord-attach-sl" type="number" step="0.05" placeholder="--" class="w-full px-2 py-1 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-[11px] text-slate-400 mb-1">SL</label>
+              <input id="ord-attach-sl" type="number" step="0.05" placeholder="--" class="w-full px-2.5 py-1.5 rounded-lg bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-1">Target</label>
-              <input id="ord-attach-tgt" type="number" step="0.05" placeholder="--" class="w-full px-2 py-1 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-[11px] text-slate-400 mb-1">Target</label>
+              <input id="ord-attach-tgt" type="number" step="0.05" placeholder="--" class="w-full px-2.5 py-1.5 rounded-lg bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
             <div>
-              <label class="block text-[10px] text-slate-400 mb-1">TSL Off</label>
-              <input id="ord-attach-tsl" type="number" step="0.05" placeholder="--" class="w-full px-2 py-1 rounded bg-[#06090f] border border-white/10 text-xs text-white tabular-nums" />
+              <label class="block text-[11px] text-slate-400 mb-1">TSL Off</label>
+              <input id="ord-attach-tsl" type="number" step="0.05" placeholder="--" class="w-full px-2.5 py-1.5 rounded-lg bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
             </div>
           </div>
 
-          <div class="pt-3 border-t border-white/[0.08] space-y-2.5">
+          <div class="pt-3 border-t border-slate-800 space-y-3">
             <div class="flex items-center justify-between text-xs tabular-nums">
-              <span class="text-slate-400">Est. Margin</span>
-              <strong id="ord-est-margin" class="text-white">--</strong>
+              <span class="text-slate-400">Estimated Margin</span>
+              <strong id="ord-est-margin" class="text-white text-sm">--</strong>
             </div>
-            <button type="submit" id="btn-submit-order" class="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition">PLACE BUY ORDER</button>
+            <button type="submit" id="btn-submit-order" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition">PLACE BUY ORDER</button>
           </div>
         </form>
       </div>
+    </div>
 
-      <div class="text-[10px] text-slate-500 pt-3 border-t border-white/[0.06] flex items-center justify-between">
-        <span>Shortcuts: B=Buy, S=Sell</span>
-        <span>Paper Mode</span>
+    <!-- VIEW 2: SPACIOUS FULL-WIDTH OPTION CHAIN -->
+    <div id="view-chain" class="hidden pro-card overflow-hidden">
+      <div class="px-4 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div class="text-sm font-bold text-white">NIFTY 50 Live Option Chain</div>
+        <div class="flex items-center gap-4 text-xs">
+          <div class="flex items-center gap-2 text-slate-400">
+            <span>CE/PE OI:</span>
+            <div class="w-28 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+              <div id="oi-bar-ce-pct" class="bg-emerald-500 h-full" style="width: 50%"></div>
+              <div id="oi-bar-pe-pct" class="bg-red-500 h-full" style="width: 50%"></div>
+            </div>
+          </div>
+          <select id="strike-range-select" class="bg-[#080c14] border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200">
+            <option value="6">±6 Strikes</option>
+            <option value="10" selected>±10 Strikes</option>
+            <option value="99">All Strikes</option>
+          </select>
+          <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
+            <input id="toggle-greeks" type="checkbox" checked class="accent-blue-500" />
+            <span>Greeks</span>
+          </label>
+        </div>
       </div>
-    </aside>
+      <div class="overflow-x-auto">
+        <table class="w-full text-right oc-table tabular-nums border-collapse">
+          <thead>
+            <tr>
+              <th class="text-left">CE OI</th>
+              <th class="greek-col">IV</th>
+              <th class="greek-col">Δ</th>
+              <th class="greek-col">Θ</th>
+              <th>CE LTP</th>
+              <th class="text-center">Trade</th>
+              <th class="text-center bg-[#1d283f] text-white">Strike</th>
+              <th class="text-center">Trade</th>
+              <th>PE LTP</th>
+              <th class="greek-col">Θ</th>
+              <th class="greek-col">Δ</th>
+              <th class="greek-col">IV</th>
+              <th>PE OI</th>
+            </tr>
+          </thead>
+          <tbody id="oc-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- VIEW 3: TRADE JOURNAL -->
+    <div id="view-journal" class="hidden pro-card overflow-hidden">
+      <div class="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-6 tabular-nums text-xs">
+          <div><span class="text-slate-400">Trades:</span> <strong id="j-total" class="text-white text-sm">0</strong></div>
+          <div><span class="text-slate-400">Win Rate:</span> <strong id="j-winrate" class="text-emerald-400 text-sm">0%</strong></div>
+          <div><span class="text-slate-400">Profit Factor:</span> <strong id="j-pf" class="text-white text-sm">0</strong></div>
+          <div><span class="text-slate-400">Net P&amp;L:</span> <strong id="j-netpnl" class="text-sm">₹0.00</strong></div>
+        </div>
+        <a href="/api/trading/journal/csv" class="px-3.5 py-1.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 text-xs font-semibold hover:bg-blue-600/30">Export CSV</a>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left oc-table tabular-nums">
+          <thead>
+            <tr><th>Contract</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Charges</th><th>Net P&amp;L</th><th>Reason</th></tr>
+          </thead>
+          <tbody id="journal-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- VIEW 4: STORAGE & DATABASE -->
+    <div id="view-storage" class="hidden pro-card p-6">
+      <h2 class="text-base font-bold text-white mb-1">Local Trade Storage (SQLite WAL)</h2>
+      <p class="text-xs text-slate-400 mb-5">Every order, open position, closed trade, Fyers token, and risk setting is saved persistently on your disk.</p>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
+          <div class="text-[11px] text-slate-400 uppercase">Database Path</div>
+          <div id="st-db-path" class="text-xs font-semibold text-blue-400 mono mt-1.5 break-all">--</div>
+        </div>
+        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
+          <div class="text-[11px] text-slate-400 uppercase">Database Size</div>
+          <div id="st-db-size" class="text-xl font-bold text-white mono mt-1.5">--</div>
+        </div>
+        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
+          <div class="text-[11px] text-slate-400 uppercase">Total Orders</div>
+          <div id="st-orders" class="text-xl font-bold text-white mono mt-1.5">0</div>
+        </div>
+        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
+          <div class="text-[11px] text-slate-400 uppercase">Closed Trades</div>
+          <div id="st-trades" class="text-xl font-bold text-emerald-400 mono mt-1.5">0</div>
+        </div>
+      </div>
+    </div>
+
   </div>
 
-  <!-- FYERS API SETUP MODAL -->
+  <!-- MODALS -->
   <div id="modal-fyers" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="pro-card w-full max-w-md p-5">
+    <div class="pro-card w-full max-w-md p-6">
       <div class="flex items-center justify-between mb-3">
         <h3 class="text-sm font-bold text-white">Fyers API v3 Setup &amp; Live Connect</h3>
         <button id="close-fyers-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
@@ -333,24 +336,23 @@
       <form id="fyers-config-form" class="space-y-3">
         <div>
           <label class="block text-xs text-slate-400 mb-1">Fyers App ID</label>
-          <input id="fyers-app-id" type="text" required placeholder="XXXXXXXXXX-100" class="w-full px-3 py-2 rounded bg-[#06090f] border border-white/10 text-white text-xs mono" />
+          <input id="fyers-app-id" type="text" required placeholder="XXXXXXXXXX-100" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs mono" />
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Fyers Secret ID</label>
-          <input id="fyers-secret-id" type="password" required placeholder="••••••••••••" class="w-full px-3 py-2 rounded bg-[#06090f] border border-white/10 text-white text-xs mono" />
+          <input id="fyers-secret-id" type="password" required placeholder="••••••••••••" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs mono" />
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Redirect URI</label>
-          <input id="fyers-redirect-uri" type="text" required class="w-full px-3 py-2 rounded bg-[#06090f] border border-white/10 text-slate-300 text-xs mono" />
+          <input id="fyers-redirect-uri" type="text" required class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-slate-300 text-xs mono" />
         </div>
-        <button type="submit" class="w-full py-2.5 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs">Save &amp; Connect Fyers</button>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs">Save &amp; Connect Fyers</button>
       </form>
     </div>
   </div>
 
-  <!-- RISK SETTINGS MODAL -->
   <div id="modal-risk" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="pro-card w-full max-w-sm p-5">
+    <div class="pro-card w-full max-w-sm p-6">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-sm font-bold text-white">Risk &amp; Kill-Switch Settings</h3>
         <button id="close-risk-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
@@ -358,11 +360,11 @@
       <form id="risk-form" class="space-y-3">
         <div>
           <label class="block text-xs text-slate-400 mb-1">Daily Max Loss (₹)</label>
-          <input id="risk-max-loss" type="number" step="500" min="500" class="w-full px-3 py-1.5 rounded bg-[#06090f] border border-white/10 text-white text-xs tabular-nums" />
+          <input id="risk-max-loss" type="number" step="500" min="500" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs tabular-nums" />
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Max Open Lots</label>
-          <input id="risk-max-lots" type="number" min="1" max="500" class="w-full px-3 py-1.5 rounded bg-[#06090f] border border-white/10 text-white text-xs tabular-nums" />
+          <input id="risk-max-lots" type="number" min="1" max="500" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs tabular-nums" />
         </div>
         <label class="flex items-center gap-2 text-xs text-slate-300">
           <input id="risk-auto-exit" type="checkbox" class="accent-blue-500" />
@@ -372,14 +374,13 @@
           <input id="risk-reset-kill" type="checkbox" class="accent-amber-500" />
           <span>Reset Kill-Switch (allow new orders)</span>
         </label>
-        <button type="submit" class="w-full py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs">Save Risk Settings</button>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs">Save Risk Settings</button>
       </form>
     </div>
   </div>
 
-  <!-- MODIFY SL / TARGET / TSL MODAL -->
   <div id="modal-sl" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-    <div class="pro-card w-full max-w-sm p-5">
+    <div class="pro-card w-full max-w-sm p-6">
       <div class="flex items-center justify-between mb-4">
         <h3 class="text-sm font-bold text-white">Modify SL / Target / TSL</h3>
         <button id="close-sl-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
@@ -388,17 +389,17 @@
         <input type="hidden" id="sl-pos-id" />
         <div>
           <label class="block text-xs text-slate-400 mb-1">Stop Loss Price (₹)</label>
-          <input id="sl-price-input" type="number" step="0.05" placeholder="Leave blank to clear" class="w-full px-3 py-1.5 rounded bg-[#06090f] border border-white/10 text-white text-xs tabular-nums" />
+          <input id="sl-price-input" type="number" step="0.05" placeholder="Leave blank to clear" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs tabular-nums" />
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Target Price (₹)</label>
-          <input id="tgt-price-input" type="number" step="0.05" placeholder="Leave blank to clear" class="w-full px-3 py-1.5 rounded bg-[#06090f] border border-white/10 text-white text-xs tabular-nums" />
+          <input id="tgt-price-input" type="number" step="0.05" placeholder="Leave blank to clear" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs tabular-nums" />
         </div>
         <div>
           <label class="block text-xs text-slate-400 mb-1">Trailing SL Offset (₹)</label>
-          <input id="tsl-offset-input" type="number" step="0.05" placeholder="Optional trail offset" class="w-full px-3 py-1.5 rounded bg-[#06090f] border border-white/10 text-white text-xs tabular-nums" />
+          <input id="tsl-offset-input" type="number" step="0.05" placeholder="Optional trail offset" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-white text-xs tabular-nums" />
         </div>
-        <button type="submit" class="w-full py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs">Update Position Protection</button>
+        <button type="submit" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs">Update Position Protection</button>
       </form>
     </div>
   </div>

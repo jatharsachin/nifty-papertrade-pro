@@ -24,7 +24,10 @@ class TerminalApp {
       },
     });
     this.optionChain = new OptionChainController({
-      onSelectOrder: (contract) => this.orderPanel.selectContract(contract),
+      onSelectOrder: (contract) => {
+        this.orderPanel.selectContract(contract);
+        this.switchMainTab("terminal");
+      },
       onSelectChart: (symbol) => {
         this.switchMainTab("terminal");
         this.chart.loadSymbol(symbol);

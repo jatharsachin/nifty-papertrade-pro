@@ -1,22 +1,21 @@
 import { apiFetch } from "./api.js";
 
-const SPOT_SYMBOL = "NSE:NIFTY50-INDEX";
+export const SPOT_SYMBOL = "NSE:NIFTY50-INDEX";
 
-export class ChartController {
-  constructor() {
-    this.container = document.getElementById("tv-chart-container");
-    this.symbolLabel = document.getElementById("chart-symbol-label");
-    this.ltpLabel = document.getElementById("chart-ltp-label");
-    this.countdownLabel = document.getElementById("chart-countdown");
-    this.activeSymbol = SPOT_SYMBOL;
+export class ChartInstance {
+  constructor({ containerId, symbolLabelId, ltpLabelId, countdownId, defaultSymbol, onDrawUsed }) {
+    this.container = document.getElementById(containerId);
+    this.symbolLabel = document.getElementById(symbolLabelId);
+    this.ltpLabel = document.getElementById(ltpLabelId);
+    this.countdownLabel = document.getElementById(countdownId);
+    this.activeSymbol = defaultSymbol || SPOT_SYMBOL;
+    this.onDrawUsed = onDrawUsed;
     this.resolution = "1";
     this.chart = null;
     this.series = null;
     this.candles = [];
     this.lastBar = null;
-
-    // Drawing & Indicator state
-    this.drawMode = null; // null | "hline" | "trend"
+    this.drawMode = null;
     this.trendStart = null;
     this.priceLines = [];
     this.trendSeriesList = [];
@@ -27,21 +26,14 @@ export class ChartController {
   init() {
     if (!this.container || typeof window.LightweightCharts === "undefined") return;
     this.chart = window.LightweightCharts.createChart(this.container, {
-      layout: {
-        background: { color: "#0b111c" },
-        textColor: "#94a3b8",
-      },
+      layout: { background: { color: "#0b111c" }, textColor: "#94a3b8" },
       grid: {
         vertLines: { color: "rgba(148,163,184,0.06)" },
         horzLines: { color: "rgba(148,163,184,0.06)" },
       },
       crosshair: { mode: 0 },
       rightPriceScale: { borderColor: "rgba(148,163,184,0.16)" },
-      timeScale: {
-        borderColor: "rgba(148,163,184,0.16)",
-        timeVisible: true,
-        secondsVisible: true,
-      },
+      timeScale: { borderColor: "rgba(148,163,184,0.16)", timeVisible: true, secondsVisible: true },
     });
 
     this.series = this.chart.addCandlestickSeries({
@@ -54,14 +46,10 @@ export class ChartController {
 
     new ResizeObserver(() => {
       if (this.chart && this.container.clientWidth > 0 && this.container.clientHeight > 0) {
-        this.chart.applyOptions({
-          width: this.container.clientWidth,
-          height: this.container.clientHeight,
-        });
+        this.chart.applyOptions({ width: this.container.clientWidth, height: this.container.clientHeight });
       }
     }).observe(this.container);
 
-    // Chart click handler for H-Line & 2-point Trendline drawings
     this.chart.subscribeClick((param) => {
       if (!this.drawMode || !param.point || !param.time) return;
       const price = this.series.coordinateToPrice(param.point.y);
@@ -77,7 +65,7 @@ export class ChartController {
           title: "S/R",
         });
         this.priceLines.push(line);
-        this.setDrawMode(null);
+        this.onDrawUsed?.();
       } else if (this.drawMode === "trend") {
         if (!this.trendStart) {
           this.trendStart = { time: param.time, value: Number(price.toFixed(2)) };
@@ -95,62 +83,40 @@ export class ChartController {
             this.trendSeriesList.push(ts);
           }
           this.trendStart = null;
-          this.setDrawMode(null);
+          this.onDrawUsed?.();
         }
       }
     });
 
-    this._bindToolbar();
-    this.loadSymbol(SPOT_SYMBOL);
-    setInterval(() => this._updateCountdown(), 1000);
-  }
-
-  _bindToolbar() {
-    document.getElementById("btn-chart-spot")?.addEventListener("click", () => {
-      this.loadSymbol(SPOT_SYMBOL);
-    });
-
-    document.getElementById("tf-group")?.addEventListener("click", (e) => {
-      const btn = e.target.closest("button[data-tf]");
-      if (!btn) return;
-      this.resolution = btn.dataset.tf;
-      document.querySelectorAll(".tf-btn").forEach((b) => {
-        b.className = b === btn
-          ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
-          : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
-      });
-      this.loadSymbol(this.activeSymbol);
-    });
-
-    document.getElementById("btn-draw-hline")?.addEventListener("click", () => {
-      this.setDrawMode(this.drawMode === "hline" ? null : "hline");
-    });
-    document.getElementById("btn-draw-trend")?.addEventListener("click", () => {
-      this.trendStart = null;
-      this.setDrawMode(this.drawMode === "trend" ? null : "trend");
-    });
-    document.getElementById("btn-toggle-ema")?.addEventListener("click", (e) => {
-      this.emaEnabled = !this.emaEnabled;
-      e.target.classList.toggle("bg-amber-500/20", this.emaEnabled);
-      e.target.classList.toggle("text-amber-300", this.emaEnabled);
-      this._renderEma();
-    });
-    document.getElementById("btn-clear-drawings")?.addEventListener("click", () => {
-      this.clearDrawings();
-    });
+    this.loadSymbol(this.activeSymbol);
   }
 
   setDrawMode(mode) {
     this.drawMode = mode;
-    const hBtn = document.getElementById("btn-draw-hline");
-    const tBtn = document.getElementById("btn-draw-trend");
-    hBtn?.classList.toggle("bg-blue-600", mode === "hline");
-    hBtn?.classList.toggle("text-white", mode === "hline");
-    tBtn?.classList.toggle("bg-blue-600", mode === "trend");
-    tBtn?.classList.toggle("text-white", mode === "trend");
-    if (this.container) {
-      this.container.style.cursor = mode ? "crosshair" : "default";
+    if (!mode) this.trendStart = null;
+    if (this.container) this.container.style.cursor = mode ? "crosshair" : "default";
+  }
+
+  toggleEma(enabled) {
+    this.emaEnabled = enabled;
+    if (this.emaSeries) {
+      try { this.chart?.removeSeries(this.emaSeries); } catch {}
+      this.emaSeries = null;
     }
+    if (!this.emaEnabled || this.candles.length < 5) return;
+    const k = 2 / 21;
+    let ema = this.candles[0].close;
+    const data = this.candles.map((c, idx) => {
+      ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
+      return { time: c.time, value: Number(ema.toFixed(2)) };
+    });
+    this.emaSeries = this.chart.addLineSeries({
+      color: "#f59e0b",
+      lineWidth: 1.5,
+      priceLineVisible: false,
+      lastValueVisible: true,
+    });
+    this.emaSeries.setData(data);
   }
 
   clearDrawings() {
@@ -163,42 +129,10 @@ export class ChartController {
     }
     this.trendSeriesList = [];
     this.trendStart = null;
-    this.setDrawMode(null);
   }
 
-  _renderEma() {
-    if (this.emaSeries) {
-      try { this.chart?.removeSeries(this.emaSeries); } catch {}
-      this.emaSeries = null;
-    }
-    if (!this.emaEnabled || this.candles.length < 5) return;
-    const period = 20;
-    const k = 2 / (period + 1);
-    let ema = this.candles[0].close;
-    const emaData = this.candles.map((c, idx) => {
-      ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
-      return { time: c.time, value: Number(ema.toFixed(2)) };
-    });
-    this.emaSeries = this.chart.addLineSeries({
-      color: "#f59e0b",
-      lineWidth: 1.5,
-      priceLineVisible: false,
-      lastValueVisible: true,
-    });
-    this.emaSeries.setData(emaData);
-  }
-
-  _updateCountdown() {
-    if (!this.countdownLabel) return;
-    const barSec = Number(this.resolution || 1) * 60;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const rem = barSec - (nowSec % barSec);
-    const mins = String(Math.floor(rem / 60)).padStart(2, "0");
-    const secs = String(rem % 60).padStart(2, "0");
-    this.countdownLabel.textContent = `${mins}:${secs}`;
-  }
-
-  async loadSymbol(symbol) {
+  async loadSymbol(symbol, resolution) {
+    if (resolution) this.resolution = resolution;
     this.activeSymbol = symbol;
     if (this.symbolLabel) this.symbolLabel.textContent = symbol;
     try {
@@ -209,12 +143,10 @@ export class ChartController {
         this.candles = data.candles;
         this.series.setData(this.candles);
         this.lastBar = this.candles.length > 0 ? { ...this.candles[this.candles.length - 1] } : null;
-        this._renderEma();
+        this.toggleEma(this.emaEnabled);
         this.chart?.timeScale().fitContent();
       }
-    } catch {
-      // Ignore if Fyers not connected yet
-    }
+    } catch {}
   }
 
   onSnapshot(snap) {
@@ -231,7 +163,6 @@ export class ChartController {
     if (ltp != null && ltp > 0) {
       const px = Number(ltp);
       if (this.ltpLabel) this.ltpLabel.textContent = px.toFixed(2);
-
       const barSec = Number(this.resolution || 1) * 60;
       const nowSec = Math.floor(Date.now() / 1000);
       const bucket = nowSec - (nowSec % barSec);
@@ -257,6 +188,167 @@ export class ChartController {
         this.candles.push(this.lastBar);
         this.series.update(this.lastBar);
       }
+    }
+  }
+}
+
+export class ChartController {
+  constructor() {
+    this.resolution = "1";
+    this.drawMode = null;
+    this.emaEnabled = false;
+    this.isDual = false;
+
+    const resetDraw = () => this.setDrawMode(null);
+    this.primary = new ChartInstance({
+      containerId: "tv-chart-1",
+      symbolLabelId: "chart1-symbol",
+      ltpLabelId: "chart1-ltp",
+      defaultSymbol: SPOT_SYMBOL,
+      onDrawUsed: resetDraw,
+    });
+    this.secondary = new ChartInstance({
+      containerId: "tv-chart-2",
+      symbolLabelId: "chart2-symbol",
+      ltpLabelId: "chart2-ltp",
+      defaultSymbol: SPOT_SYMBOL,
+      onDrawUsed: resetDraw,
+    });
+    this.countdownLabel = document.getElementById("chart-countdown");
+  }
+
+  get activeSymbol() {
+    return this.primary.activeSymbol;
+  }
+
+  get chart() {
+    return this.primary.chart;
+  }
+
+  init() {
+    this.primary.init();
+    this.secondary.init();
+    this._bindToolbar();
+    setInterval(() => this._updateCountdown(), 1000);
+  }
+
+  _bindToolbar() {
+    document.getElementById("btn-chart-spot")?.addEventListener("click", () => {
+      this.primary.loadSymbol(SPOT_SYMBOL, this.resolution);
+    });
+
+    document.getElementById("tf-group")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-tf]");
+      if (!btn) return;
+      this.resolution = btn.dataset.tf;
+      document.querySelectorAll(".tf-btn").forEach((b) => {
+        b.className = b === btn
+          ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
+          : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
+      });
+      this.primary.loadSymbol(this.primary.activeSymbol, this.resolution);
+      if (this.isDual) this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
+    });
+
+    // Dual-window 1x / 2x toggle
+    document.getElementById("btn-layout-1x")?.addEventListener("click", () => this.setDualLayout(false));
+    document.getElementById("btn-layout-2x")?.addEventListener("click", () => this.setDualLayout(true));
+
+    // Left-side TradingView Drawing Toolbar
+    document.getElementById("tool-cursor")?.addEventListener("click", () => this.setDrawMode(null));
+    document.getElementById("tool-hline")?.addEventListener("click", () => {
+      this.setDrawMode(this.drawMode === "hline" ? null : "hline");
+    });
+    document.getElementById("tool-trend")?.addEventListener("click", () => {
+      this.setDrawMode(this.drawMode === "trend" ? null : "trend");
+    });
+    document.getElementById("tool-ema")?.addEventListener("click", (e) => {
+      this.emaEnabled = !this.emaEnabled;
+      e.currentTarget.classList.toggle("bg-amber-500/20", this.emaEnabled);
+      e.currentTarget.classList.toggle("text-amber-300", this.emaEnabled);
+      this.primary.toggleEma(this.emaEnabled);
+      this.secondary.toggleEma(this.emaEnabled);
+    });
+    document.getElementById("tool-clear")?.addEventListener("click", () => {
+      this.primary.clearDrawings();
+      this.secondary.clearDrawings();
+      this.setDrawMode(null);
+    });
+  }
+
+  setDualLayout(dual) {
+    this.isDual = dual;
+    const pane2 = document.getElementById("chart-pane-2");
+    const grid = document.getElementById("charts-grid");
+    const b1 = document.getElementById("btn-layout-1x");
+    const b2 = document.getElementById("btn-layout-2x");
+
+    pane2?.classList.toggle("hidden", !dual);
+    if (grid) {
+      grid.className = dual
+        ? "flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800"
+        : "flex-1 grid grid-cols-1";
+    }
+    if (b1 && b2) {
+      b1.className = !dual
+        ? "px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
+        : "px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
+      b2.className = dual
+        ? "px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
+        : "px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
+    }
+    if (dual) {
+      this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
+    }
+    requestAnimationFrame(() => {
+      this.primary.chart?.timeScale().fitContent();
+      if (dual) this.secondary.chart?.timeScale().fitContent();
+    });
+  }
+
+  setDrawMode(mode) {
+    this.drawMode = mode;
+    this.primary.setDrawMode(mode);
+    this.secondary.setDrawMode(mode);
+    const map = { null: "tool-cursor", hline: "tool-hline", trend: "tool-trend" };
+    ["tool-cursor", "tool-hline", "tool-trend"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const active = map[String(mode)] === id;
+      el.classList.toggle("bg-blue-600", active);
+      el.classList.toggle("text-white", active);
+      el.classList.toggle("text-slate-400", !active);
+    });
+  }
+
+  _updateCountdown() {
+    if (!this.countdownLabel) return;
+    const barSec = Number(this.resolution || 1) * 60;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const rem = barSec - (nowSec % barSec);
+    const mins = String(Math.floor(rem / 60)).padStart(2, "0");
+    const secs = String(rem % 60).padStart(2, "0");
+    this.countdownLabel.textContent = `${mins}:${secs}`;
+  }
+
+  loadSymbol(symbol) {
+    if (this.isDual && symbol !== SPOT_SYMBOL) {
+      this.secondary.loadSymbol(symbol, this.resolution);
+    } else {
+      this.primary.loadSymbol(symbol, this.resolution);
+    }
+  }
+
+  onSnapshot(snap) {
+    this.primary.onSnapshot(snap);
+    if (this.isDual) {
+      if (this.secondary.activeSymbol === SPOT_SYMBOL && Array.isArray(snap.chain)) {
+        const atm = snap.chain.find((r) => r.is_atm);
+        if (atm?.CE?.symbol) {
+          this.secondary.loadSymbol(atm.CE.symbol, this.resolution);
+        }
+      }
+      this.secondary.onSnapshot(snap);
     }
   }
 }

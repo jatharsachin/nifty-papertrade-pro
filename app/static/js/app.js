@@ -49,6 +49,7 @@ class TerminalApp {
 
     this._bindTabs();
     this._bindHeaderActions();
+    this._bindScalper();
     this._bindKeyboardShortcuts();
     this.chart.init();
 
@@ -283,6 +284,64 @@ class TerminalApp {
     });
   }
 
+  _bindScalper() {
+    this.scalpLots = 1;
+    this.atmCe = null;
+    this.atmPe = null;
+
+    document.getElementById("btn-toggle-scalper")?.addEventListener("click", () => {
+      document.getElementById("power-scalper-bar")?.classList.toggle("hidden");
+    });
+
+    document.querySelectorAll(".scalp-lot-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.scalpLots = Number(btn.dataset.scalpLot || 1);
+        document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
+          b.className = b === btn
+            ? "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold bg-blue-600 text-white"
+            : "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white";
+        });
+      });
+    });
+
+    const fireScalp = async (leg, side) => {
+      if (!leg) return showToast("Wait for live Fyers ATM option data", "error");
+      const slPts = Number(document.getElementById("scalp-sl-pts")?.value || 0);
+      const tgtPts = Number(document.getElementById("scalp-tgt-pts")?.value || 0);
+      const ltp = Number(leg.ltp || 0);
+      const sl_price = slPts > 0 ? (side === "BUY" ? Math.max(0.05, ltp - slPts) : ltp + slPts) : null;
+      const target_price = tgtPts > 0 ? (side === "BUY" ? ltp + tgtPts : Math.max(0.05, ltp - tgtPts)) : null;
+
+      try {
+        const order = await apiFetch("/api/trading/orders", {
+          method: "POST",
+          body: JSON.stringify({
+            strike: leg.strike,
+            option_type: leg.option_type,
+            expiry: leg.expiry,
+            symbol: leg.symbol,
+            side,
+            order_type: "MARKET",
+            lots: this.scalpLots,
+            sl_price,
+            target_price,
+          }),
+        });
+        showToast(`Scalp ${order.side} ${order.strike} ${order.option_type} (${order.status})`, "success");
+        this.positions.refresh();
+        this.refreshPortfolio();
+        this.journal.refresh();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    };
+
+    document.getElementById("btn-scalp-buy-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "BUY"));
+    document.getElementById("btn-scalp-sell-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "SELL"));
+    document.getElementById("btn-scalp-buy-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "BUY"));
+    document.getElementById("btn-scalp-sell-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "SELL"));
+  }
+
   _bindKeyboardShortcuts() {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -342,6 +401,18 @@ class TerminalApp {
     }
     if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
     if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
+
+    if (Array.isArray(snap.chain)) {
+      const atmRow = snap.chain.find((r) => r.is_atm);
+      if (atmRow) {
+        this.atmCe = atmRow.CE;
+        this.atmPe = atmRow.PE;
+        const ceLbl = document.getElementById("scalp-ce-label");
+        const peLbl = document.getElementById("scalp-pe-label");
+        if (ceLbl && atmRow.CE) ceLbl.textContent = `${atmRow.strike} CE ₹${Number(atmRow.CE.ltp).toFixed(2)}`;
+        if (peLbl && atmRow.PE) peLbl.textContent = `${atmRow.strike} PE ₹${Number(atmRow.PE.ltp).toFixed(2)}`;
+      }
+    }
 
     const totalOi = (snap.total_ce_oi || 0) + (snap.total_pe_oi || 0);
     if (totalOi > 0) {

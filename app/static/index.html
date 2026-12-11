@@ -218,57 +218,64 @@
       </div>
     </div>
 
-    <!-- VIEW 2: SENSIBULL-STYLE OPTION CHAIN -->
+    <!-- VIEW 2: SENSIBULL-STYLE COMPACT OPTION CHAIN -->
     <div id="view-chain" class="hidden pro-card overflow-hidden">
-      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-[#0c121e]">
-        <div class="flex flex-wrap items-center gap-4">
-          <span class="text-sm font-bold text-white">NIFTY Option Chain</span>
-          <div class="flex items-center gap-3 text-xs tabular-nums">
-            <span class="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300">Max Pain: <strong id="oc-max-pain" class="text-amber-400">--</strong></span>
-            <span class="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300">ATM IV: <strong id="oc-atm-iv" class="text-blue-400">--</strong></span>
-            <div class="flex items-center gap-2 text-slate-400">
-              <span>CE/PE OI</span>
-              <div class="w-24 h-2 rounded-full bg-slate-800 overflow-hidden flex">
-                <div id="oi-bar-ce-pct" class="bg-emerald-500 h-full" style="width: 50%"></div>
-                <div id="oi-bar-pe-pct" class="bg-red-500 h-full" style="width: 50%"></div>
-              </div>
-            </div>
+      <!-- TOP METRICS BAR (LIKE SENSIBULL SCREENSHOT) -->
+      <div class="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-[#0f141e]">
+        <div class="flex flex-wrap items-center gap-5 tabular-nums text-xs">
+          <div>
+            <span class="text-[10px] text-slate-400 block">ATM IV</span>
+            <strong id="oc-atm-iv" class="text-white text-sm">--</strong>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block">PCR</span>
+            <strong id="oc-pcr" class="text-white text-sm">--</strong>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block">Market Lot</span>
+            <strong id="oc-lot-size" class="text-white text-sm">75</strong>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block">Days for Expiry</span>
+            <strong id="oc-dte" class="text-white text-sm">--</strong>
+          </div>
+          <div>
+            <span class="text-[10px] text-slate-400 block">Max Pain</span>
+            <strong id="oc-max-pain" class="text-amber-400 text-sm">--</strong>
           </div>
         </div>
         <div class="flex items-center gap-3 text-xs">
+          <input id="oc-search-strike" type="number" placeholder="Search strike..." class="w-32 px-2.5 py-1 rounded-lg bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
           <select id="strike-range-select" class="bg-[#080c14] border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200">
-            <option value="6">±6 Strikes</option>
-            <option value="10" selected>±10 Strikes</option>
+            <option value="8">±8 Strikes</option>
+            <option value="12" selected>±12 Strikes</option>
             <option value="99">All Strikes</option>
           </select>
-          <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
-            <input id="toggle-greeks" type="checkbox" checked class="accent-blue-500" />
-            <span>Greeks (IV/Δ/Θ)</span>
-          </label>
         </div>
       </div>
+
       <div class="overflow-x-auto">
         <table class="w-full text-right oc-table tabular-nums border-collapse">
           <thead>
             <tr>
-              <th colspan="6" class="text-center !bg-emerald-950/40 !text-emerald-300 border-b border-emerald-500/20">CALLS (CE)</th>
-              <th class="text-center !bg-[#172033] text-white">NIFTY</th>
-              <th colspan="6" class="text-center !bg-rose-950/40 !text-rose-300 border-b border-rose-500/20">PUTS (PE)</th>
+              <th colspan="6" class="text-right !bg-[#3d1c22] !text-rose-200 pr-4 border-b border-rose-500/20">CALLS</th>
+              <th class="text-center !bg-[#1c2331] text-white"></th>
+              <th colspan="6" class="text-left !bg-[#163829] !text-emerald-200 pl-4 border-b border-emerald-500/20">PUTS</th>
             </tr>
             <tr>
-              <th class="text-left">OI Chg</th>
-              <th class="text-left">CE OI</th>
-              <th class="greek-col">IV</th>
-              <th class="greek-col">Δ Delta</th>
-              <th class="greek-col">Θ Theta</th>
-              <th>CE LTP</th>
-              <th class="text-center !bg-[#1d283f] text-white">Strike</th>
-              <th class="text-left">PE LTP</th>
-              <th class="greek-col">Θ Theta</th>
-              <th class="greek-col">Δ Delta</th>
-              <th class="greek-col">IV</th>
-              <th>PE OI</th>
-              <th>OI Chg</th>
+              <th class="text-center">Delta</th>
+              <th class="text-right">OI Chg</th>
+              <th class="text-right">OI Chg%</th>
+              <th class="text-right">OI-lakh</th>
+              <th class="text-right">Call OI</th>
+              <th class="text-right">LTP</th>
+              <th class="text-center !bg-[#1c2331] text-slate-200">Strike ↓</th>
+              <th class="text-left">LTP</th>
+              <th class="text-left">Put OI</th>
+              <th class="text-right">OI-lakh</th>
+              <th class="text-right">OI Chg%</th>
+              <th class="text-right">OI Chg</th>
+              <th class="text-center">Delta</th>
             </tr>
           </thead>
           <tbody id="oc-tbody"></tbody>

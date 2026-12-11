@@ -63,50 +63,59 @@ html, body {
 }
 
 .oc-table th {
-  background: var(--bg-elevated);
+  background: #141a26;
   border-bottom: 1px solid var(--border-bright);
   font-weight: 600;
   font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
   color: var(--text-secondary);
-  padding: 11px 12px;
+  padding: 6px 8px;
 }
 
 .oc-table td {
-  padding: 9px 12px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.07);
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.25;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.06);
   white-space: nowrap;
   position: relative;
 }
 
-.oc-row { transition: background-color 0.12s ease; }
-.oc-row:hover { background-color: var(--bg-hover); }
+.oc-row { transition: background-color 0.1s ease; }
+.oc-row:hover { background-color: #1c2434; }
 
 .oc-atm-row {
-  background: rgba(37, 99, 235, 0.14) !important;
-  box-shadow: inset 0 1px 0 rgba(59, 130, 246, 0.4), inset 0 -1px 0 rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.2) !important;
+  box-shadow: inset 0 1px 0 rgba(96, 165, 250, 0.45), inset 0 -1px 0 rgba(96, 165, 250, 0.45);
 }
 
-.oc-itm-ce { background-color: rgba(16, 185, 129, 0.035); }
-.oc-itm-pe { background-color: rgba(239, 68, 68, 0.035); }
+/* Sensibull warm amber ITM tint */
+.oc-itm-ce, .oc-itm-pe { background-color: rgba(146, 108, 34, 0.15); }
 
-.oi-cell { position: relative; overflow: hidden; }
-.oi-bar-ce {
-  position: absolute; top: 4px; bottom: 4px; left: 0;
-  background: rgba(16, 185, 129, 0.16);
-  border-right: 2px solid rgba(16, 185, 129, 0.5);
-  border-radius: 0 4px 4px 0;
-  pointer-events: none; z-index: 0;
+.oi-bar-wrap-ce {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  width: 90px;
+  height: 14px;
 }
-.oi-bar-pe {
-  position: absolute; top: 4px; bottom: 4px; right: 0;
-  background: rgba(239, 68, 68, 0.16);
-  border-left: 2px solid rgba(239, 68, 68, 0.5);
-  border-radius: 4px 0 0 4px;
-  pointer-events: none; z-index: 0;
+.oi-bar-pill-ce {
+  height: 12px;
+  background: #7f3940;
+  border-radius: 3px 0 0 3px;
 }
-.oi-val { position: relative; z-index: 1; }
+.oi-bar-wrap-pe {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  width: 90px;
+  height: 14px;
+}
+.oi-bar-pill-pe {
+  height: 12px;
+  background: #1f6b4b;
+  border-radius: 0 3px 3px 0;
+}
 
 @keyframes flashGreen { 0% { background: rgba(16, 185, 129, 0.32); } 100% { background: transparent; } }
 @keyframes flashRed { 0% { background: rgba(239, 68, 68, 0.32); } 100% { background: transparent; } }

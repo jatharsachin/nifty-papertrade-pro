@@ -103,20 +103,36 @@ export class ChartInstance {
       try { this.chart?.removeSeries(this.emaSeries); } catch {}
       this.emaSeries = null;
     }
+    if (this.ema21Series) {
+      try { this.chart?.removeSeries(this.ema21Series); } catch {}
+      this.ema21Series = null;
+    }
     if (!this.emaEnabled || this.candles.length < 5) return;
-    const k = 2 / 21;
-    let ema = this.candles[0].close;
-    const data = this.candles.map((c, idx) => {
-      ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
-      return { time: c.time, value: Number(ema.toFixed(2)) };
-    });
+
+    const calcEma = (period) => {
+      const k = 2 / (period + 1);
+      let ema = this.candles[0].close;
+      return this.candles.map((c, idx) => {
+        ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
+        return { time: c.time, value: Number(ema.toFixed(2)) };
+      });
+    };
+
     this.emaSeries = this.chart.addLineSeries({
-      color: "#f59e0b",
+      color: "#3b82f6",
       lineWidth: 1.5,
       priceLineVisible: false,
-      lastValueVisible: true,
+      lastValueVisible: false,
     });
-    this.emaSeries.setData(data);
+    this.emaSeries.setData(calcEma(9));
+
+    this.ema21Series = this.chart.addLineSeries({
+      color: "#ec4899",
+      lineWidth: 1.5,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    this.ema21Series.setData(calcEma(21));
   }
 
   clearDrawings() {

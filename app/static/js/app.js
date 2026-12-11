@@ -403,16 +403,45 @@ class TerminalApp {
     tgtInput?.addEventListener("input", () => savePref("scalpTgtPts", tgtInput.value));
     tslInput?.addEventListener("input", () => savePref("scalpTslPts", tslInput.value));
 
-    const updateLotDisplay = () => {
-      const lbl = document.getElementById("scalp-qty-display");
-      if (lbl) lbl.textContent = `${this.scalpLots} Lot (${this.scalpLots * this.scalpLotSize})`;
-      document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
-        b.className = Number(b.dataset.scalpLot) === this.scalpLots
-          ? "scalp-lot-btn py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white"
-          : "scalp-lot-btn py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white";
-      });
+    const ceLotsIn = document.getElementById("scalp-ce-lots");
+    const peLotsIn = document.getElementById("scalp-pe-lots");
+    if (ceLotsIn && prefs.scalpCeLots) ceLotsIn.value = prefs.scalpCeLots;
+    if (peLotsIn && prefs.scalpPeLots) peLotsIn.value = prefs.scalpPeLots;
+
+    const syncLotSteppers = () => {
+      const ceL = Math.max(1, Number(ceLotsIn?.value || 1));
+      const peL = Math.max(1, Number(peLotsIn?.value || 1));
+      savePref("scalpCeLots", ceL);
+      savePref("scalpPeLots", peL);
+      const ceQ = document.getElementById("scalp-ce-qty");
+      const peQ = document.getElementById("scalp-pe-qty");
+      if (ceQ) ceQ.textContent = String(ceL * this.scalpLotSize);
+      if (peQ) peQ.textContent = String(peL * this.scalpLotSize);
+      const ceM = document.getElementById("scalp-ce-margin");
+      const peM = document.getElementById("scalp-pe-margin");
+      if (ceM && this.atmCe) ceM.textContent = fmtINR(this.atmCe.ltp * ceL * this.scalpLotSize);
+      if (peM && this.atmPe) peM.textContent = fmtINR(this.atmPe.ltp * peL * this.scalpLotSize);
     };
-    updateLotDisplay();
+    this._syncScalpLots = syncLotSteppers;
+
+    document.getElementById("scalp-ce-dec")?.addEventListener("click", () => {
+      if (ceLotsIn) ceLotsIn.value = Math.max(1, Number(ceLotsIn.value || 1) - 1);
+      syncLotSteppers();
+    });
+    document.getElementById("scalp-ce-inc")?.addEventListener("click", () => {
+      if (ceLotsIn) ceLotsIn.value = Math.min(200, Number(ceLotsIn.value || 1) + 1);
+      syncLotSteppers();
+    });
+    document.getElementById("scalp-pe-dec")?.addEventListener("click", () => {
+      if (peLotsIn) peLotsIn.value = Math.max(1, Number(peLotsIn.value || 1) - 1);
+      syncLotSteppers();
+    });
+    document.getElementById("scalp-pe-inc")?.addEventListener("click", () => {
+      if (peLotsIn) peLotsIn.value = Math.min(200, Number(peLotsIn.value || 1) + 1);
+      syncLotSteppers();
+    });
+    ceLotsIn?.addEventListener("input", syncLotSteppers);
+    peLotsIn?.addEventListener("input", syncLotSteppers);
 
     document.getElementById("btn-toggle-scalper")?.addEventListener("click", () => {
       const hidden = !bar?.classList.contains("hidden");
@@ -420,28 +449,28 @@ class TerminalApp {
       savePref("scalperHidden", hidden);
     });
 
-    document.querySelectorAll(".scalp-lot-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        this.scalpLots = Number(btn.dataset.scalpLot || 1);
-        savePref("scalpLots", this.scalpLots);
-        updateLotDisplay();
-      });
-    });
-
     document.getElementById("scalp-ce-select")?.addEventListener("change", (e) => {
       this.scalpCeStrike = Number(e.target.value);
       savePref("scalpCeStrike", this.scalpCeStrike);
+      if (this.chart.layoutMode !== "1x" && this.lastSnap?.chain) {
+        const r = this.lastSnap.chain.find((x) => x.strike === this.scalpCeStrike);
+        if (r?.CE?.symbol) this.chart.secondary.loadSymbol(r.CE.symbol, this.chart.resolution);
+      }
     });
     document.getElementById("scalp-pe-select")?.addEventListener("change", (e) => {
       this.scalpPeStrike = Number(e.target.value);
       savePref("scalpPeStrike", this.scalpPeStrike);
+      if (this.chart.layoutMode === "3x" && this.lastSnap?.chain) {
+        const r = this.lastSnap.chain.find((x) => x.strike === this.scalpPeStrike);
+        if (r?.PE?.symbol) this.chart.tertiary.loadSymbol(r.PE.symbol, this.chart.resolution);
+      }
     });
 
     document.getElementById("btn-scalp-exit-all")?.addEventListener("click", async () => {
       document.getElementById("btn-exit-all")?.click();
     });
 
-    const fireScalp = async (leg, side) => {
+    const fireScalp = async (leg, side, lots) => {
       if (!leg) return showToast("Wait for live Fyers option data", "error");
       const slPts = Number(slInput?.value || 0);
       const tgtPts = Number(tgtInput?.value || 0);
@@ -461,7 +490,7 @@ class TerminalApp {
             symbol: leg.symbol,
             side,
             order_type: "MARKET",
-            lots: this.scalpLots,
+            lots,
             sl_price,
             target_price,
             tsl_offset,
@@ -476,10 +505,10 @@ class TerminalApp {
       }
     };
 
-    document.getElementById("btn-scalp-buy-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "BUY"));
-    document.getElementById("btn-scalp-sell-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "SELL"));
-    document.getElementById("btn-scalp-buy-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "BUY"));
-    document.getElementById("btn-scalp-sell-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "SELL"));
+    document.getElementById("btn-scalp-buy-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "BUY", Math.max(1, Number(ceLotsIn?.value || 1))));
+    document.getElementById("btn-scalp-sell-ce")?.addEventListener("click", () => fireScalp(this.atmCe, "SELL", Math.max(1, Number(ceLotsIn?.value || 1))));
+    document.getElementById("btn-scalp-buy-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "BUY", Math.max(1, Number(peLotsIn?.value || 1))));
+    document.getElementById("btn-scalp-sell-pe")?.addEventListener("click", () => fireScalp(this.atmPe, "SELL", Math.max(1, Number(peLotsIn?.value || 1))));
   }
 
   _bindKeyboardShortcuts() {

@@ -1,3 +1,21 @@
+const PREFS_KEY = "papertrade_ui_prefs_v1";
+
+export function loadPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePref(key, value) {
+  try {
+    const prefs = loadPrefs();
+    prefs[key] = value;
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {}
+}
+
 export async function apiFetch(url, options = {}) {
   const opts = {
     credentials: "same-origin",

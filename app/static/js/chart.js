@@ -1,4 +1,4 @@
-import { apiFetch } from "./api.js";
+import { apiFetch, loadPrefs, savePref } from "./api.js";
 
 export const SPOT_SYMBOL = "NSE:NIFTY50-INDEX";
 
@@ -194,24 +194,25 @@ export class ChartInstance {
 
 export class ChartController {
   constructor() {
-    this.resolution = "1";
+    const prefs = loadPrefs();
+    this.resolution = prefs.resolution || "1";
     this.drawMode = null;
-    this.emaEnabled = false;
-    this.isDual = false;
+    this.emaEnabled = Boolean(prefs.emaEnabled);
+    this.isDual = Boolean(prefs.isDual);
 
     const resetDraw = () => this.setDrawMode(null);
     this.primary = new ChartInstance({
       containerId: "tv-chart-1",
       symbolLabelId: "chart1-symbol",
       ltpLabelId: "chart1-ltp",
-      defaultSymbol: SPOT_SYMBOL,
+      defaultSymbol: prefs.chart1Symbol || SPOT_SYMBOL,
       onDrawUsed: resetDraw,
     });
     this.secondary = new ChartInstance({
       containerId: "tv-chart-2",
       symbolLabelId: "chart2-symbol",
       ltpLabelId: "chart2-ltp",
-      defaultSymbol: SPOT_SYMBOL,
+      defaultSymbol: prefs.chart2Symbol || SPOT_SYMBOL,
       onDrawUsed: resetDraw,
     });
     this.countdownLabel = document.getElementById("chart-countdown");
@@ -226,9 +227,24 @@ export class ChartController {
   }
 
   init() {
+    this.primary.resolution = this.resolution;
+    this.secondary.resolution = this.resolution;
+    this.primary.emaEnabled = this.emaEnabled;
+    this.secondary.emaEnabled = this.emaEnabled;
     this.primary.init();
     this.secondary.init();
     this._bindToolbar();
+    // Apply saved UI states on startup
+    document.querySelectorAll(".tf-btn").forEach((b) => {
+      b.className = b.dataset.tf === this.resolution
+        ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
+        : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
+    });
+    const emaBtn = document.getElementById("tool-ema");
+    if (emaBtn && this.emaEnabled) {
+      emaBtn.classList.add("bg-amber-500/20", "text-amber-300");
+    }
+    if (this.isDual) this.setDualLayout(true);
     setInterval(() => this._updateCountdown(), 1000);
   }
 
@@ -247,6 +263,7 @@ export class ChartController {
       const btn = e.target.closest("button[data-tf]");
       if (!btn) return;
       this.resolution = btn.dataset.tf;
+      savePref("resolution", this.resolution);
       document.querySelectorAll(".tf-btn").forEach((b) => {
         b.className = b === btn
           ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
@@ -270,6 +287,7 @@ export class ChartController {
     });
     document.getElementById("tool-ema")?.addEventListener("click", (e) => {
       this.emaEnabled = !this.emaEnabled;
+      savePref("emaEnabled", this.emaEnabled);
       e.currentTarget.classList.toggle("bg-amber-500/20", this.emaEnabled);
       e.currentTarget.classList.toggle("text-amber-300", this.emaEnabled);
       this.primary.toggleEma(this.emaEnabled);
@@ -284,6 +302,7 @@ export class ChartController {
 
   setDualLayout(dual) {
     this.isDual = dual;
+    savePref("isDual", dual);
     const pane2 = document.getElementById("chart-pane-2");
     const grid = document.getElementById("charts-grid");
     const b1 = document.getElementById("btn-layout-1x");
@@ -341,8 +360,10 @@ export class ChartController {
     const sel = document.getElementById("chart-symbol-select");
     if (sel) sel.value = symbol;
     if (this.isDual && symbol !== SPOT_SYMBOL) {
+      savePref("chart2Symbol", symbol);
       this.secondary.loadSymbol(symbol, this.resolution);
     } else {
+      savePref("chart1Symbol", symbol);
       this.primary.loadSymbol(symbol, this.resolution);
     }
   }

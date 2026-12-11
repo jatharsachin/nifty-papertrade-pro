@@ -1,3 +1,5 @@
+import { loadPrefs, savePref } from "./api.js";
+
 function fmtLakh(val) {
   return (Number(val || 0) / 100000).toFixed(1);
 }
@@ -17,13 +19,17 @@ export class OptionChainController {
     this.tbody = document.getElementById("oc-tbody");
     this.onSelectOrder = onSelectOrder;
     this.onSelectChart = onSelectChart;
-    this.strikeRange = 12;
+    const prefs = loadPrefs();
+    this.strikeRange = Number(prefs.strikeRange || 12);
+    const rangeSel = document.getElementById("strike-range-select");
+    if (rangeSel) rangeSel.value = String(this.strikeRange);
     this.searchStrike = "";
     this.lastChain = null;
     this._renderedKey = "";
 
-    document.getElementById("strike-range-select")?.addEventListener("change", (e) => {
+    rangeSel?.addEventListener("change", (e) => {
       this.strikeRange = Number(e.target.value || 12);
+      savePref("strikeRange", this.strikeRange);
       this._renderedKey = "";
       if (this.lastChain) this.render(this.lastChain);
     });

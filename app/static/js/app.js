@@ -1,4 +1,4 @@
-import { apiFetch, fmtINR, showToast } from "./api.js";
+import { apiFetch, fmtINR, loadPrefs, savePref, showToast } from "./api.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
 import { OptionChainController } from "./option_chain.js";
@@ -52,6 +52,13 @@ class TerminalApp {
     this._bindScalper();
     this._bindKeyboardShortcuts();
     this.chart.init();
+
+    const prefs = loadPrefs();
+    if (prefs.activeTab && prefs.activeTab !== "terminal") {
+      this.switchMainTab(prefs.activeTab);
+      if (prefs.activeTab === "journal") this.journal.refresh();
+      if (prefs.activeTab === "storage") this.refreshStorage();
+    }
 
     window.addEventListener("message", async (evt) => {
       if (evt.data?.type === "fyers_connected") {
@@ -112,6 +119,7 @@ class TerminalApp {
   }
 
   switchMainTab(tab) {
+    savePref("activeTab", tab);
     const views = {
       terminal: document.getElementById("view-terminal"),
       chain: document.getElementById("view-chain"),
@@ -285,17 +293,37 @@ class TerminalApp {
   }
 
   _bindScalper() {
-    this.scalpLots = 1;
+    const prefs = loadPrefs();
+    this.scalpLots = Number(prefs.scalpLots || 1);
     this.atmCe = null;
     this.atmPe = null;
 
+    const bar = document.getElementById("power-scalper-bar");
+    if (bar && prefs.scalperHidden) {
+      bar.classList.add("hidden");
+    }
+    const slInput = document.getElementById("scalp-sl-pts");
+    const tgtInput = document.getElementById("scalp-tgt-pts");
+    if (slInput && prefs.scalpSlPts) slInput.value = prefs.scalpSlPts;
+    if (tgtInput && prefs.scalpTgtPts) tgtInput.value = prefs.scalpTgtPts;
+    slInput?.addEventListener("input", () => savePref("scalpSlPts", slInput.value));
+    tgtInput?.addEventListener("input", () => savePref("scalpTgtPts", tgtInput.value));
+
+    document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
+      b.className = Number(b.dataset.scalpLot) === this.scalpLots
+        ? "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold bg-blue-600 text-white"
+        : "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white";
+    });
+
     document.getElementById("btn-toggle-scalper")?.addEventListener("click", () => {
-      document.getElementById("power-scalper-bar")?.classList.toggle("hidden");
+      const hidden = bar?.classList.toggle("hidden");
+      savePref("scalperHidden", Boolean(hidden));
     });
 
     document.querySelectorAll(".scalp-lot-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.scalpLots = Number(btn.dataset.scalpLot || 1);
+        savePref("scalpLots", this.scalpLots);
         document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
           b.className = b === btn
             ? "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold bg-blue-600 text-white"

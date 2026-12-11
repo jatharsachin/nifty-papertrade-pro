@@ -137,19 +137,9 @@ export class OptionChainController {
         const ceItm = row.strike < spot ? "oc-itm-ce" : "";
         const peItm = row.strike > spot ? "oc-itm-pe" : "";
 
-        const cePrev = this.prevPrices.get(ce.symbol);
-        const pePrev = this.prevPrices.get(pe.symbol);
-        const ceFlash = cePrev != null && ce.ltp !== cePrev ? (ce.ltp > cePrev ? "tick-up" : "tick-down") : "";
-        const peFlash = pePrev != null && pe.ltp !== pePrev ? (pe.ltp > pePrev ? "tick-up" : "tick-down") : "";
-        this.prevPrices.set(ce.symbol, ce.ltp);
-        this.prevPrices.set(pe.symbol, pe.ltp);
-
-        const ceOiPct = Math.min(100, Math.round(((ce.oi || 0) / maxOi) * 100));
-        const peOiPct = Math.min(100, Math.round(((pe.oi || 0) / maxOi) * 100));
-
         const strikePill = row.is_atm
-          ? `<span class="px-2 py-0.5 rounded bg-[#334e68] text-white font-bold">${row.strike}</span>`
-          : `<span class="px-2 py-0.5 rounded bg-[#1d2432] text-slate-200 font-semibold">${row.strike}</span>`;
+          ? `<span class="px-2.5 py-0.5 rounded bg-[#334e68] text-white font-bold">${row.strike}</span>`
+          : `<span class="px-2.5 py-0.5 rounded bg-[#1d2432] text-slate-200 font-semibold">${row.strike}</span>`;
 
         return `
           <tr class="oc-row group ${atmCls}">
@@ -160,7 +150,7 @@ export class OptionChainController {
             <td class="${ceItm}">
               <div class="oi-bar-wrap-ce ml-auto"><div class="oi-bar-pill-ce" style="width:${ceOiPct}%"></div></div>
             </td>
-            <td class="${ceItm} ${ceFlash}">
+            <td class="${ceItm}">
               <div class="flex items-center justify-end gap-1.5">
                 <div class="hidden group-hover:flex items-center gap-0.5">
                   <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">B</button>
@@ -171,7 +161,7 @@ export class OptionChainController {
               </div>
             </td>
             <td class="text-center bg-[#141a26] border-x border-slate-800/80">${strikePill}</td>
-            <td class="text-left ${peItm} ${peFlash}">
+            <td class="text-left ${peItm}">
               <div class="flex items-center justify-start gap-1.5">
                 <span class="font-semibold text-white">${Number(pe.ltp || 0).toFixed(2)}</span>
                 <div class="hidden group-hover:flex items-center gap-0.5">

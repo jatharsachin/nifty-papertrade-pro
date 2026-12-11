@@ -13,17 +13,28 @@
   <!-- CLEAN MODERN TOP NAVBAR -->
   <header class="bg-[#111216]/95 backdrop-blur-md border-b border-zinc-800 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
     <div class="flex items-center gap-6">
-      <div class="flex items-center gap-2.5">
-        <svg class="w-8 h-8 shrink-0" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width="36" height="36" rx="9" fill="#18191e" stroke="rgba(255,255,255,0.14)"/>
-          <path d="M10 9.5C10 8.67 10.67 8 11.5 8H21L26 13V26.5C26 27.33 25.33 28 24.5 28H11.5C10.67 28 10 27.33 10 26.5V9.5Z" stroke="#52525b" stroke-width="1.5"/>
-          <rect x="13" y="19" width="2.4" height="5" rx="0.8" fill="#ef4444"/>
-          <rect x="17" y="15" width="2.4" height="9" rx="0.8" fill="#10b981"/>
-          <rect x="21" y="12" width="2.4" height="12" rx="0.8" fill="#34d399"/>
+      <div class="flex items-center gap-3">
+        <svg class="w-9 h-9 shrink-0" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="ptp-bg" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#22232a"/>
+              <stop offset="100%" stop-color="#121317"/>
+            </linearGradient>
+            <linearGradient id="ptp-em" x1="12" y1="28" x2="30" y2="10" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#059669"/>
+              <stop offset="100%" stop-color="#34d399"/>
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="38" height="38" rx="10" fill="url(#ptp-bg)" stroke="rgba(255,255,255,0.14)" stroke-width="1.2"/>
+          <!-- Stylized P + Bullish Impulse -->
+          <path d="M12.5 29V12.5H21.5C24.8 12.5 27 14.5 27 17.5C27 20.5 24.8 22.5 21.5 22.5H16" stroke="#f4f4f5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Ascending Candlestick Accent -->
+          <path d="M18.5 27.5L22.5 23.5L25.5 25.5L30.5 19" stroke="url(#ptp-em)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="30.5" cy="19" r="2" fill="#34d399"/>
         </svg>
         <div>
-          <div class="font-bold text-sm tracking-tight text-white">PaperTrade <span class="text-emerald-400">Pro</span></div>
-          <div class="text-[10px] text-zinc-400">Trade Smart. Zero Risk.</div>
+          <div class="font-bold text-[15px] tracking-tight text-white leading-tight">PaperTrade <span class="text-emerald-400">Pro</span></div>
+          <div class="text-[10px] font-medium tracking-wide text-zinc-400">Trade Smart. Zero Risk.</div>
         </div>
       </div>
 

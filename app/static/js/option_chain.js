@@ -200,36 +200,28 @@ export class OptionChainController {
               <td class="text-right text-slate-300 ${ceItm}" data-f="ce-oichg">${fmtLakh(ce.oi_change)}</td>
               <td class="text-right ${ceItm}" data-f="ce-oipct">${fmtChgPct(ce.oi, ce.oi_change)}</td>
               <td class="${ceItm}">
-                <div class="flex items-center justify-end gap-2">
-                  <span class="text-slate-200 font-medium" data-f="ce-oi">${fmtLakh(ce.oi)}</span>
-                  <div class="oi-bar-wrap-ce"><div class="oi-bar-pill-ce" data-f="ce-bar" style="width:${ceOiPct}%"></div></div>
-                </div>
-              </td>
-              <td class="${ceItm}">
-                <div class="flex items-center justify-end gap-2">
-                  <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">B</button>
-                    <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">S</button>
-                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0.5 !px-1.5 flex items-center justify-center" data-action="CHART" data-symbol="${ce.symbol}" title="Open CE Chart"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
+                <div class="oi-bar-wrap-ce">
+                  <div class="oi-bar-pill-ce" data-f="ce-bar" style="width:${ceOiPct}%"></div>
+                  <span class="relative z-[1] text-slate-200 font-medium" data-f="ce-oi">${fmtLakh(ce.oi)}</span>
+                  <div class="oi-hover-actions">
+                    <button class="sb-btn sb-btn-buy" data-action="BUY" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}" title="Buy CE">B</button>
+                    <button class="sb-btn sb-btn-sell" data-action="SELL" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}" title="Sell CE">S</button>
+                    <button class="sb-btn" data-action="CHART" data-symbol="${ce.symbol}" title="Open CE Chart"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
                   </div>
-                  <span class="font-semibold text-white min-w-[54px] text-right" data-f="ce-ltp">${Number(ce.ltp || 0).toFixed(2)}</span>
                 </div>
               </td>
+              <td class="text-right font-semibold text-white ${ceItm}" data-f="ce-ltp">${Number(ce.ltp || 0).toFixed(2)}</td>
               <td class="text-center bg-[#141a26] border-x border-slate-800/80">${strikePill}</td>
-              <td class="text-left ${peItm}">
-                <div class="flex items-center justify-start gap-2">
-                  <span class="font-semibold text-white min-w-[54px]" data-f="pe-ltp">${Number(pe.ltp || 0).toFixed(2)}</span>
-                  <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">B</button>
-                    <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">S</button>
-                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0.5 !px-1.5 flex items-center justify-center" data-action="CHART" data-symbol="${pe.symbol}" title="Open PE Chart"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
-                  </div>
-                </div>
-              </td>
+              <td class="text-left font-semibold text-white ${peItm}" data-f="pe-ltp">${Number(pe.ltp || 0).toFixed(2)}</td>
               <td class="${peItm}">
-                <div class="flex items-center justify-start gap-2">
-                  <div class="oi-bar-wrap-pe"><div class="oi-bar-pill-pe" data-f="pe-bar" style="width:${peOiPct}%"></div></div>
-                  <span class="text-slate-200 font-medium" data-f="pe-oi">${fmtLakh(pe.oi)}</span>
+                <div class="oi-bar-wrap-pe">
+                  <div class="oi-bar-pill-pe" data-f="pe-bar" style="width:${peOiPct}%"></div>
+                  <div class="oi-hover-actions">
+                    <button class="sb-btn sb-btn-buy" data-action="BUY" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}" title="Buy PE">B</button>
+                    <button class="sb-btn sb-btn-sell" data-action="SELL" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}" title="Sell PE">S</button>
+                    <button class="sb-btn" data-action="CHART" data-symbol="${pe.symbol}" title="Open PE Chart"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
+                  </div>
+                  <span class="relative z-[1] ml-auto text-slate-200 font-medium" data-f="pe-oi">${fmtLakh(pe.oi)}</span>
                 </div>
               </td>
               <td class="text-right ${peItm}" data-f="pe-oipct">${fmtChgPct(pe.oi, pe.oi_change)}</td>

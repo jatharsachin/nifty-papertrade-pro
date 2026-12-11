@@ -36,9 +36,10 @@ class Settings(BaseSettings):
     SEBI_TURNOVER_RATE: float = 0.000001
     STAMP_DUTY_BUY_RATE: float = 0.00003
 
-    # Market Feed Config (Real-time Fyers API v3 only — no mock data)
+    # Market Feed Config (Real-time Fyers API v3 default + optional Replay Mode)
     MARKET_FEED_MODE: str = "fyers"
-    STALE_TICK_THRESHOLD_SEC: float = 15.0
+    STALE_TICK_THRESHOLD_SEC: float = 5.0
+    OPTION_CHAIN_POLL_SEC: float = 6.0
 
     # Fyers API v3 Config
     FYERS_APP_ID: str = ""

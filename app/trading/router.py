@@ -53,6 +53,37 @@ class RiskUpdateRequest(BaseModel):
     auto_exit_on_max_loss: bool = True
     max_open_lots: int = Field(ge=1, le=500)
     reset_kill_switch: bool = False
+    use_bid_ask_fill: bool = False
+    slippage_pct: float = Field(default=0.0, ge=0.0, le=2.0)
+    auto_scale_out: bool = False
+    auto_square_off_time: str = "15:15"
+    daily_profit_lock: float = Field(default=0.0, ge=0.0)
+    max_trades_per_day: int = Field(default=50, ge=1, le=500)
+    cooldown_minutes: int = Field(default=0, ge=0, le=120)
+
+
+class BasketLegRequest(BaseModel):
+    strike: int
+    option_type: str = Field(pattern=r"^(CE|PE)$")
+    expiry: str
+    side: str = Field(pattern=r"^(BUY|SELL)$")
+    lots: int = Field(ge=1, le=200)
+    symbol: Optional[str] = None
+
+
+class BasketOrderRequest(BaseModel):
+    legs: list[BasketLegRequest] = Field(min_length=1, max_length=6)
+
+
+class OcoOrderRequest(BaseModel):
+    strike: int
+    option_type: str = Field(pattern=r"^(CE|PE)$")
+    expiry: str
+    side: str = Field(pattern=r"^(BUY|SELL)$")
+    lots: int = Field(ge=1, le=200)
+    sl_trigger_price: float = Field(gt=0)
+    target_limit_price: float = Field(gt=0)
+    symbol: Optional[str] = None
 
 
 def _serialize_order(o: Order) -> dict:
@@ -114,6 +145,7 @@ async def place_order(
     current_user: User = Depends(get_current_user),
 ):
     sym = body.symbol or format_nifty_option_symbol(body.expiry, body.strike, body.option_type)
+    tick = market_manager.latest_ticks.get(sym) or {}
     ltp = market_manager.get_ltp(sym)
     if not is_valid_price(ltp):
         raise HTTPException(
@@ -138,10 +170,146 @@ async def place_order(
             target_price=body.target_price,
             tsl_offset=body.tsl_offset,
             symbol=sym,
+            bid=tick.get("bid"),
+            ask=tick.get("ask"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return _serialize_order(order)
+
+
+@router.post("/orders/cancel-all")
+async def cancel_all_open_orders(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lock = order_engine.get_user_lock(current_user.id)
+    async with lock:
+        res = await db.execute(
+            select(Order).where(Order.user_id == current_user.id, Order.status == "OPEN")
+        )
+        cancelled = 0
+        now = datetime.now(timezone.utc)
+        for o in res.scalars().all():
+            o.status = "CANCELLED"
+            o.rejection_reason = "USER_CANCEL_ALL"
+            o.updated_at = now
+            cancelled += 1
+        await db.commit()
+        return {"cancelled_orders": cancelled}
+
+
+@router.post("/orders/oco")
+async def place_oco_orders(
+    body: OcoOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    import uuid
+
+    sym = body.symbol or format_nifty_option_symbol(body.expiry, body.strike, body.option_type)
+    ltp = market_manager.get_ltp(sym)
+    if not is_valid_price(ltp):
+        raise HTTPException(status_code=400, detail=f"Live market price unavailable for {sym}")
+
+    group_id = f"OCO-{uuid.uuid4().hex[:10]}"
+    try:
+        sl_order = await order_engine.place_order(
+            db,
+            current_user,
+            strike=body.strike,
+            option_type=body.option_type,
+            expiry=body.expiry,
+            side=body.side,
+            order_type="SL",
+            lots=body.lots,
+            ltp=ltp,
+            trigger_price=body.sl_trigger_price,
+            symbol=sym,
+            oco_group_id=group_id,
+        )
+        tgt_order = await order_engine.place_order(
+            db,
+            current_user,
+            strike=body.strike,
+            option_type=body.option_type,
+            expiry=body.expiry,
+            side=body.side,
+            order_type="LIMIT",
+            lots=body.lots,
+            ltp=ltp,
+            price=body.target_limit_price,
+            symbol=sym,
+            oco_group_id=group_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"oco_group_id": group_id, "orders": [_serialize_order(sl_order), _serialize_order(tgt_order)]}
+
+
+@router.post("/basket/preview")
+async def preview_basket(
+    body: BasketOrderRequest,
+    current_user: User = Depends(get_current_user),
+):
+    from app.market.symbol_master import symbol_master
+    from app.trading.margin_engine import calculate_charges, calculate_required_margin
+
+    has_buy_leg = any(leg.side.upper() == "BUY" for leg in body.legs)
+    total_margin = 0.0
+    total_charges = 0.0
+    legs_out = []
+    for leg in body.legs:
+        sym = leg.symbol or format_nifty_option_symbol(leg.expiry, leg.strike, leg.option_type)
+        ltp = market_manager.get_ltp(sym) or 0.0
+        ls = symbol_master.get_lot_size(sym)
+        m = calculate_required_margin(leg.side, ltp, leg.lots, lot_size=ls, has_hedge=has_buy_leg)
+        c = calculate_charges(leg.side, ltp, leg.lots * ls).total
+        total_margin += m
+        total_charges += c
+        legs_out.append({"symbol": sym, "ltp": ltp, "margin": m, "charges": c})
+    return {
+        "total_margin": round_currency(total_margin),
+        "total_charges": round_currency(total_charges),
+        "hedge_applied": has_buy_leg,
+        "legs": legs_out,
+    }
+
+
+@router.post("/basket")
+async def execute_basket(
+    body: BasketOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Execute BUY legs first so SELL legs receive hedge margin benefit automatically
+    ordered_legs = sorted(body.legs, key=lambda l: 0 if l.side.upper() == "BUY" else 1)
+    executed = []
+    for leg in ordered_legs:
+        sym = leg.symbol or format_nifty_option_symbol(leg.expiry, leg.strike, leg.option_type)
+        tick = market_manager.latest_ticks.get(sym) or {}
+        ltp = market_manager.get_ltp(sym)
+        if not is_valid_price(ltp):
+            raise HTTPException(status_code=400, detail=f"Live market price unavailable for {sym}")
+        try:
+            o = await order_engine.place_order(
+                db,
+                current_user,
+                strike=leg.strike,
+                option_type=leg.option_type,
+                expiry=leg.expiry,
+                side=leg.side,
+                order_type="MARKET",
+                lots=leg.lots,
+                ltp=ltp,
+                symbol=sym,
+                bid=tick.get("bid"),
+                ask=tick.get("ask"),
+            )
+            executed.append(_serialize_order(o))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return {"executed_count": len(executed), "orders": executed}
 
 
 @router.delete("/orders/{order_id}")
@@ -324,6 +492,13 @@ async def get_portfolio(
             "auto_exit_on_max_loss": risk.auto_exit_on_max_loss if risk else True,
             "kill_switch_triggered": risk.kill_switch_triggered if risk else False,
             "max_open_lots": risk.max_open_lots if risk else 50,
+            "use_bid_ask_fill": risk.use_bid_ask_fill if risk else False,
+            "slippage_pct": risk.slippage_pct if risk else 0.0,
+            "auto_scale_out": risk.auto_scale_out if risk else False,
+            "auto_square_off_time": risk.auto_square_off_time if risk else "15:15",
+            "daily_profit_lock": risk.daily_profit_lock if risk else 0.0,
+            "max_trades_per_day": risk.max_trades_per_day if risk else 50,
+            "cooldown_minutes": risk.cooldown_minutes if risk else 0,
         },
     }
 
@@ -344,14 +519,29 @@ async def update_risk(
     risk.daily_max_loss = body.daily_max_loss
     risk.auto_exit_on_max_loss = body.auto_exit_on_max_loss
     risk.max_open_lots = body.max_open_lots
+    risk.use_bid_ask_fill = body.use_bid_ask_fill
+    risk.slippage_pct = body.slippage_pct
+    risk.auto_scale_out = body.auto_scale_out
+    risk.auto_square_off_time = body.auto_square_off_time
+    risk.daily_profit_lock = body.daily_profit_lock
+    risk.max_trades_per_day = body.max_trades_per_day
+    risk.cooldown_minutes = body.cooldown_minutes
     if body.reset_kill_switch:
         risk.kill_switch_triggered = False
+        risk.last_loss_at = None
     await db.commit()
     return {
         "daily_max_loss": risk.daily_max_loss,
         "auto_exit_on_max_loss": risk.auto_exit_on_max_loss,
         "kill_switch_triggered": risk.kill_switch_triggered,
         "max_open_lots": risk.max_open_lots,
+        "use_bid_ask_fill": risk.use_bid_ask_fill,
+        "slippage_pct": risk.slippage_pct,
+        "auto_scale_out": risk.auto_scale_out,
+        "auto_square_off_time": risk.auto_square_off_time,
+        "daily_profit_lock": risk.daily_profit_lock,
+        "max_trades_per_day": risk.max_trades_per_day,
+        "cooldown_minutes": risk.cooldown_minutes,
     }
 
 

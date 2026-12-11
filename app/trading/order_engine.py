@@ -16,7 +16,7 @@ from app.market.greeks import (
 )
 from app.market.symbol_master import symbol_master
 from app.trading.margin_engine import calculate_charges, calculate_required_margin
-from app.trading.risk_manager import evaluate_daily_max_loss
+from app.trading.risk_manager import evaluate_auto_square_off, evaluate_daily_max_loss
 
 settings = get_settings()
 
@@ -52,6 +52,10 @@ class OrderEngine:
         target_price: Optional[float] = None,
         tsl_offset: Optional[float] = None,
         symbol: Optional[str] = None,
+        bid: Optional[float] = None,
+        ask: Optional[float] = None,
+        oco_group_id: Optional[str] = None,
+        scale_out_enabled: Optional[bool] = None,
     ) -> Order:
         side = side.upper()
         order_type = order_type.upper()
@@ -85,11 +89,45 @@ class OrderEngine:
                 raise ValueError("Daily Max Loss kill-switch is active. Reset risk or account to trade.")
 
             if risk:
+                # Check if this order is closing an existing opposite-side position (exits are always allowed)
+                opp_res = await db.execute(
+                    select(Position).where(
+                        Position.user_id == user.id,
+                        Position.symbol == sym,
+                        Position.is_open.is_(True),
+                        Position.side != side,
+                    )
+                )
+                is_closing = opp_res.scalar_one_or_none() is not None
+
+                if not is_closing:
+                    if risk.daily_profit_lock > 0 and (user.realized_pnl - user.total_charges) >= risk.daily_profit_lock:
+                        raise ValueError(f"Daily Profit Lock (₹{risk.daily_profit_lock:.0f}) reached. New entries locked.")
+                    if risk.cooldown_minutes > 0 and risk.last_loss_at is not None:
+                        last_loss = risk.last_loss_at
+                        if last_loss.tzinfo is None:
+                            last_loss = last_loss.replace(tzinfo=timezone.utc)
+                        elapsed_min = (datetime.now(timezone.utc) - last_loss).total_seconds() / 60.0
+                        if elapsed_min < risk.cooldown_minutes:
+                            rem_min = int(risk.cooldown_minutes - elapsed_min) + 1
+                            raise ValueError(f"Post-loss cooldown active ({rem_min}m remaining).")
+                    if risk.max_trades_per_day > 0:
+                        today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                        filled_res = await db.execute(
+                            select(Order).where(
+                                Order.user_id == user.id,
+                                Order.status == "FILLED",
+                                Order.filled_at >= today_start,
+                            )
+                        )
+                        if len(filled_res.scalars().all()) >= risk.max_trades_per_day:
+                            raise ValueError(f"Max trades/day limit ({risk.max_trades_per_day}) reached.")
+
                 open_pos_res = await db.execute(
                     select(Position).where(Position.user_id == user.id, Position.is_open.is_(True))
                 )
                 current_open_lots = sum(p.lots for p in open_pos_res.scalars().all())
-                if current_open_lots + lots > risk.max_open_lots:
+                if not is_closing and current_open_lots + lots > risk.max_open_lots:
                     raise ValueError(f"Max open lots limit ({risk.max_open_lots}) exceeded.")
 
             limit_px = round_to_tick(price) if is_valid_price(price) else current_ltp
@@ -118,6 +156,7 @@ class OrderEngine:
                 trigger_price=trig_px,
                 trail_offset=t_offset,
                 trail_peak_price=current_ltp if order_type == "TSL" else None,
+                oco_group_id=oco_group_id,
                 status="OPEN",
             )
             db.add(order)
@@ -128,6 +167,14 @@ class OrderEngine:
 
             if order_type == "MARKET":
                 should_fill_now = True
+                if risk and risk.use_bid_ask_fill:
+                    if side == "BUY" and is_valid_price(ask):
+                        fill_price = round_to_tick(float(ask))
+                    elif side == "SELL" and is_valid_price(bid):
+                        fill_price = round_to_tick(float(bid))
+                if risk and risk.slippage_pct > 0:
+                    mult = 1.0 + (risk.slippage_pct / 100.0) if side == "BUY" else max(0.01, 1.0 - (risk.slippage_pct / 100.0))
+                    fill_price = max(0.05, round_to_tick(fill_price * mult))
             elif order_type == "LIMIT":
                 if (side == "BUY" and current_ltp <= limit_px) or (
                     side == "SELL" and current_ltp >= limit_px
@@ -142,6 +189,7 @@ class OrderEngine:
                     should_fill_now = True
 
             if should_fill_now:
+                eff_scale = scale_out_enabled if scale_out_enabled is not None else bool(risk and risk.auto_scale_out)
                 await self._execute_fill(
                     db,
                     user,
@@ -150,6 +198,7 @@ class OrderEngine:
                     sl_price=round_to_tick(sl_price) if is_valid_price(sl_price) else None,
                     target_price=round_to_tick(target_price) if is_valid_price(target_price) else None,
                     tsl_offset=round_to_tick(tsl_offset) if is_valid_price(tsl_offset) else None,
+                    scale_out_enabled=eff_scale,
                 )
 
             await db.commit()
@@ -177,10 +226,26 @@ class OrderEngine:
         target_price: Optional[float] = None,
         tsl_offset: Optional[float] = None,
         exit_reason: str = "MANUAL",
+        scale_out_enabled: bool = False,
     ) -> None:
         """Atomically fill an order, update/create Position, and update User margin/P&L."""
         if order.status != "OPEN":
             return
+
+        # Cancel linked OCO peer orders if part of an OCO group
+        if order.oco_group_id:
+            oco_res = await db.execute(
+                select(Order).where(
+                    Order.user_id == user.id,
+                    Order.oco_group_id == order.oco_group_id,
+                    Order.status == "OPEN",
+                    Order.id != order.id,
+                )
+            )
+            for peer in oco_res.scalars().all():
+                peer.status = "CANCELLED"
+                peer.rejection_reason = "OCO_PEER_FILLED"
+                peer.updated_at = datetime.now(timezone.utc)
 
         now = datetime.now(timezone.utc)
         fill_px = round_to_tick(fill_price)
@@ -232,6 +297,11 @@ class OrderEngine:
                 exit_reason=exit_reason,
             )
             db.add(trade)
+            if net_pnl < 0:
+                r_res = await db.execute(select(RiskSettings).where(RiskSettings.user_id == user.id))
+                r_row = r_res.scalar_one_or_none()
+                if r_row:
+                    r_row.last_loss_at = now
 
             user.blocked_margin = max(0.0, round_currency(user.blocked_margin - released_margin))
             user.realized_pnl = round_currency(user.realized_pnl + gross_pnl)
@@ -291,6 +361,7 @@ class OrderEngine:
                     target_price=target_price,
                     tsl_offset=tsl_offset,
                     tsl_peak_price=fill_px if tsl_offset else None,
+                    scale_out_enabled=scale_out_enabled,
                     is_open=True,
                 )
                 db.add(new_pos)
@@ -360,6 +431,7 @@ class OrderEngine:
                 target_price=target_price,
                 tsl_offset=tsl_offset,
                 tsl_peak_price=fill_px if tsl_offset else None,
+                scale_out_enabled=scale_out_enabled,
                 is_open=True,
             )
             db.add(new_pos)
@@ -503,6 +575,43 @@ class OrderEngine:
                                     if pos.sl_price is None or new_sl < pos.sl_price:
                                         pos.sl_price = new_sl
 
+                        # Auto Scale-Out at +25% profit (book 50% lots & shift SL to cost)
+                        if (
+                            pos.scale_out_enabled
+                            and not pos.scale_out_done
+                            and pos.lots >= 2
+                            and pos.avg_price > 0
+                        ):
+                            gain_pct = (
+                                (pos.last_price - pos.avg_price) / pos.avg_price
+                                if pos.side == "BUY"
+                                else (pos.avg_price - pos.last_price) / pos.avg_price
+                            )
+                            if gain_pct >= 0.25:
+                                book_lots = max(1, pos.lots // 2)
+                                book_qty = book_lots * symbol_master.get_lot_size(pos.symbol)
+                                exit_side = "SELL" if pos.side == "BUY" else "BUY"
+                                scale_order = Order(
+                                    user_id=uid,
+                                    symbol=pos.symbol,
+                                    strike=pos.strike,
+                                    option_type=pos.option_type,
+                                    expiry=pos.expiry,
+                                    side=exit_side,
+                                    order_type="MARKET",
+                                    qty=book_qty,
+                                    lots=book_lots,
+                                    price=pos.last_price,
+                                    status="OPEN",
+                                )
+                                db.add(scale_order)
+                                await db.flush()
+                                await self._execute_fill(
+                                    db, user, scale_order, pos.last_price, exit_reason="AUTO_SCALE_OUT"
+                                )
+                                pos.scale_out_done = True
+                                pos.sl_price = pos.avg_price
+
                         exit_reason: Optional[str] = None
                         if pos.side == "BUY":
                             if pos.sl_price is not None and pos.last_price <= pos.sl_price:
@@ -543,8 +652,10 @@ class OrderEngine:
 
                     await db.commit()
 
-                    # 3. Check Daily Max Loss kill-switch
-                    await evaluate_daily_max_loss(db, user, unrealized_mtm, price_lookup)
+                    # 3. Check Daily Max Loss kill-switch & Intraday Auto Square-Off
+                    triggered = await evaluate_daily_max_loss(db, user, unrealized_mtm, price_lookup)
+                    if not triggered:
+                        await evaluate_auto_square_off(db, user, price_lookup)
 
 
 order_engine = OrderEngine()

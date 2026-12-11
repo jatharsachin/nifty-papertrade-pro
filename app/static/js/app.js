@@ -1,8 +1,10 @@
 import { apiFetch, fmtINR, loadPrefs, savePref, showToast } from "./api.js";
+import { audioAlerts } from "./audio.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
 import { OptionChainController } from "./option_chain.js";
 import { OrderPanelController } from "./order_panel.js";
+import { renderPayoffChart } from "./payoff.js";
 import { PositionsController } from "./positions.js";
 import { MarketWebSocket } from "./ws.js";
 
@@ -18,6 +20,7 @@ class TerminalApp {
     });
     this.orderPanel = new OrderPanelController({
       onOrderPlaced: () => {
+        audioAlerts.playOrderFill();
         document.getElementById("modal-order")?.classList.add("hidden");
         this.positions.refresh();
         this.refreshPortfolio();
@@ -50,6 +53,7 @@ class TerminalApp {
     this._bindTabs();
     this._bindHeaderActions();
     this._bindInstrumentPicker();
+    this._bindBasket();
     this._bindScalper();
     this._bindKeyboardShortcuts();
     this.chart.init();
@@ -94,6 +98,10 @@ class TerminalApp {
       this.switchMainTab("positions");
       this.positions.refresh();
     });
+    document.getElementById("nav-basket")?.addEventListener("click", () => {
+      this.switchMainTab("basket");
+      this._renderBasketAndPayoff();
+    });
     document.getElementById("nav-journal")?.addEventListener("click", () => {
       this.switchMainTab("journal");
       this.journal.refresh();
@@ -128,6 +136,7 @@ class TerminalApp {
     const views = {
       terminal: document.getElementById("view-terminal"),
       chain: document.getElementById("view-chain"),
+      basket: document.getElementById("view-basket"),
       journal: document.getElementById("view-journal"),
       storage: document.getElementById("view-storage"),
     };
@@ -135,6 +144,7 @@ class TerminalApp {
       terminal: document.getElementById("nav-terminal"),
       chain: document.getElementById("nav-chain"),
       positions: document.getElementById("nav-positions"),
+      basket: document.getElementById("nav-basket"),
       journal: document.getElementById("nav-journal"),
       storage: document.getElementById("nav-storage"),
     };
@@ -251,6 +261,7 @@ class TerminalApp {
     });
 
     document.getElementById("btn-reset-acct")?.addEventListener("click", async () => {
+      if (!window.confirm("Reset paper account to ₹10,00,000 and close all open positions?")) return;
       try {
         await apiFetch("/api/trading/reset-account", { method: "POST" });
         showToast("Paper account reset to ₹10,00,000", "success");
@@ -259,6 +270,43 @@ class TerminalApp {
           this.refreshPortfolio(),
           this.journal.refresh(),
         ]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    // Audio Toggle
+    const audioBtn = document.getElementById("btn-audio-toggle");
+    if (audioBtn) audioBtn.textContent = audioAlerts.enabled ? "🔊" : "🔇";
+    audioBtn?.addEventListener("click", () => {
+      const on = audioAlerts.toggle();
+      audioBtn.textContent = on ? "🔊" : "🔇";
+      showToast(on ? "Audio alerts enabled" : "Audio alerts muted", "info");
+    });
+
+    // Replay Mode Toggle (OFF -> 1x -> 5x -> OFF)
+    let replaySpeed = 0;
+    const replayBtn = document.getElementById("btn-replay-toggle");
+    replayBtn?.addEventListener("click", async () => {
+      try {
+        if (replaySpeed === 0) replaySpeed = 1;
+        else if (replaySpeed === 1) replaySpeed = 5;
+        else replaySpeed = 0;
+
+        if (replaySpeed === 0) {
+          await apiFetch("/api/market/replay/stop", { method: "POST" });
+          replayBtn.textContent = "Replay: OFF";
+          replayBtn.className = "px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200";
+          showToast("Switched back to Live Fyers mode", "info");
+        } else {
+          await apiFetch("/api/market/replay/start", {
+            method: "POST",
+            body: JSON.stringify({ speed: replaySpeed }),
+          });
+          replayBtn.textContent = `Replay: ${replaySpeed}x`;
+          replayBtn.className = "px-2.5 py-1.5 rounded-xl bg-amber-600/25 border border-amber-500/40 text-xs font-bold text-amber-300";
+          showToast(`Off-Market Replay active (${replaySpeed}x)`, "success");
+        }
       } catch (err) {
         showToast(err.message, "error");
       }
@@ -273,7 +321,14 @@ class TerminalApp {
       const p = await apiFetch("/api/trading/portfolio");
       const r = p.risk || {};
       document.getElementById("risk-max-loss").value = r.daily_max_loss ?? 25000;
+      document.getElementById("risk-profit-lock").value = r.daily_profit_lock ?? 0;
       document.getElementById("risk-max-lots").value = r.max_open_lots ?? 50;
+      document.getElementById("risk-max-trades").value = r.max_trades_per_day ?? 50;
+      document.getElementById("risk-slippage").value = r.slippage_pct ?? 0;
+      document.getElementById("risk-cooldown").value = r.cooldown_minutes ?? 0;
+      document.getElementById("risk-sqoff-time").value = r.auto_square_off_time ?? "15:15";
+      document.getElementById("risk-bid-ask").checked = Boolean(r.use_bid_ask_fill);
+      document.getElementById("risk-scale-out").checked = Boolean(r.auto_scale_out);
       document.getElementById("risk-auto-exit").checked = Boolean(r.auto_exit_on_max_loss);
       document.getElementById("risk-reset-kill").checked = false;
       document.getElementById("modal-risk").classList.remove("hidden");
@@ -290,7 +345,14 @@ class TerminalApp {
           method: "PUT",
           body: JSON.stringify({
             daily_max_loss: Number(document.getElementById("risk-max-loss").value),
+            daily_profit_lock: Number(document.getElementById("risk-profit-lock").value || 0),
             max_open_lots: Number(document.getElementById("risk-max-lots").value),
+            max_trades_per_day: Number(document.getElementById("risk-max-trades").value || 50),
+            slippage_pct: Number(document.getElementById("risk-slippage").value || 0),
+            cooldown_minutes: Number(document.getElementById("risk-cooldown").value || 0),
+            auto_square_off_time: document.getElementById("risk-sqoff-time").value.trim() || "15:15",
+            use_bid_ask_fill: document.getElementById("risk-bid-ask").checked,
+            auto_scale_out: document.getElementById("risk-scale-out").checked,
             auto_exit_on_max_loss: document.getElementById("risk-auto-exit").checked,
             reset_kill_switch: document.getElementById("risk-reset-kill").checked,
           }),
@@ -376,6 +438,108 @@ class TerminalApp {
         showToast(err.message, "error");
       }
     });
+  }
+
+  _bindBasket() {
+    this.basketLegs = [];
+
+    const buildTemplate = (type) => {
+      const chain = this.lastSnap?.chain;
+      const atm = this.lastSnap?.atm_strike;
+      if (!chain || !atm) return showToast("Connect Fyers or start Replay to load Option Chain", "info");
+      const findLeg = (strike, optType) => {
+        const r = chain.find((x) => x.strike === strike);
+        return r ? r[optType] : null;
+      };
+      const legs = [];
+      if (type === "STRADDLE") {
+        const ce = findLeg(atm, "CE");
+        const pe = findLeg(atm, "PE");
+        if (ce) legs.push({ ...ce, side: "SELL", lots: 1 });
+        if (pe) legs.push({ ...pe, side: "SELL", lots: 1 });
+      } else if (type === "CONDOR") {
+        const sc = findLeg(atm + 100, "CE");
+        const bc = findLeg(atm + 250, "CE");
+        const sp = findLeg(atm - 100, "PE");
+        const bp = findLeg(atm - 250, "PE");
+        if (bc) legs.push({ ...bc, side: "BUY", lots: 1 });
+        if (bp) legs.push({ ...bp, side: "BUY", lots: 1 });
+        if (sc) legs.push({ ...sc, side: "SELL", lots: 1 });
+        if (sp) legs.push({ ...sp, side: "SELL", lots: 1 });
+      } else if (type === "BULLCALL") {
+        const lc = findLeg(atm, "CE");
+        const sc = findLeg(atm + 150, "CE");
+        if (lc) legs.push({ ...lc, side: "BUY", lots: 1 });
+        if (sc) legs.push({ ...sc, side: "SELL", lots: 1 });
+      }
+      this.basketLegs = legs;
+      this._renderBasketAndPayoff();
+    };
+
+    document.getElementById("tpl-straddle")?.addEventListener("click", () => buildTemplate("STRADDLE"));
+    document.getElementById("tpl-condor")?.addEventListener("click", () => buildTemplate("CONDOR"));
+    document.getElementById("tpl-bullcall")?.addEventListener("click", () => buildTemplate("BULLCALL"));
+
+    document.getElementById("btn-exec-basket")?.addEventListener("click", async () => {
+      if (!this.basketLegs.length) return showToast("Select a strategy template first", "info");
+      try {
+        const res = await apiFetch("/api/trading/basket", {
+          method: "POST",
+          body: JSON.stringify({
+            legs: this.basketLegs.map((l) => ({
+              strike: l.strike,
+              option_type: l.option_type,
+              expiry: l.expiry,
+              side: l.side,
+              lots: l.lots,
+              symbol: l.symbol,
+            })),
+          }),
+        });
+        audioAlerts.playOrderFill();
+        showToast(`Executed ${res.executed_count} basket legs`, "success");
+        await Promise.all([this.positions.refresh(), this.refreshPortfolio(), this.journal.refresh()]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  }
+
+  async _renderBasketAndPayoff() {
+    const listEl = document.getElementById("basket-legs-list");
+    if (listEl) {
+      if (this.basketLegs.length === 0) {
+        listEl.innerHTML = '<div class="text-zinc-500 py-4 text-center">Click Straddle, Iron Condor, or Bull Call above to build legs.</div>';
+      } else {
+        listEl.innerHTML = this.basketLegs
+          .map((l) => `
+            <div class="flex items-center justify-between p-2.5 rounded-lg bg-[#0b0b0e] border border-zinc-800">
+              <div>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${l.side === "BUY" ? "bg-emerald-600/20 text-emerald-400" : "bg-rose-600/20 text-rose-400"}">${l.side}</span>
+                <strong class="text-white ml-1.5">${l.strike} ${l.option_type}</strong>
+              </div>
+              <div class="tabular-nums text-zinc-300">${l.lots}L @ ₹${Number(l.ltp || 0).toFixed(2)}</div>
+            </div>
+          `)
+          .join("");
+      }
+    }
+    if (this.basketLegs.length > 0) {
+      try {
+        const prev = await apiFetch("/api/trading/basket/preview", {
+          method: "POST",
+          body: JSON.stringify({
+            legs: this.basketLegs.map((l) => ({
+              strike: l.strike, option_type: l.option_type, expiry: l.expiry, side: l.side, lots: l.lots, symbol: l.symbol,
+            })),
+          }),
+        });
+        document.getElementById("basket-margin").textContent = fmtINR(prev.total_margin);
+        document.getElementById("basket-hedge-badge")?.classList.toggle("hidden", !prev.hedge_applied);
+      } catch {}
+    }
+    const legsForPayoff = this.basketLegs.length > 0 ? this.basketLegs : this.positions.positions;
+    renderPayoffChart("payoff-canvas", legsForPayoff, this.lastSnap?.spot?.ltp || 0);
   }
 
   _bindScalper() {
@@ -519,13 +683,21 @@ class TerminalApp {
   }
 
   _bindKeyboardShortcuts() {
-    document.addEventListener("keydown", (e) => {
+    document.addEventListener("keydown", async (e) => {
       if (e.key === "Escape") {
-        document.getElementById("modal-instruments")?.classList.add("hidden");
-        document.getElementById("modal-order")?.classList.add("hidden");
-        document.getElementById("modal-fyers")?.classList.add("hidden");
-        document.getElementById("modal-risk")?.classList.add("hidden");
-        document.getElementById("modal-sl")?.classList.add("hidden");
+        const modals = ["modal-instruments", "modal-order", "modal-fyers", "modal-risk", "modal-sl"];
+        const anyOpen = modals.some((id) => !document.getElementById(id)?.classList.contains("hidden"));
+        if (anyOpen) {
+          modals.forEach((id) => document.getElementById(id)?.classList.add("hidden"));
+        } else {
+          try {
+            const res = await apiFetch("/api/trading/orders/cancel-all", { method: "POST" });
+            if (res.cancelled_orders > 0) {
+              showToast(`Cancelled ${res.cancelled_orders} pending orders (Esc)`, "info");
+              this.positions.refresh();
+            }
+          } catch {}
+        }
         return;
       }
       const tag = (e.target?.tagName || "").toUpperCase();
@@ -553,17 +725,27 @@ class TerminalApp {
     const bannerMsg = document.getElementById("fyers-banner-msg");
 
     if (snap.connected) {
-      pill.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
-      dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
-      badge.textContent = "FYERS LIVE";
+      const isReplay = snap.mode === "replay";
+      pill.className = isReplay
+        ? "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30"
+        : "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+      dot.className = isReplay
+        ? "w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+        : "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+      badge.textContent = isReplay ? "REPLAY MODE" : "FYERS LIVE";
       banner?.classList.add("hidden");
+      document.getElementById("stale-badge")?.classList.toggle("hidden", !snap.stale);
     } else {
       pill.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition";
       dot.className = "w-2 h-2 rounded-full bg-amber-400";
-      badge.textContent = snap.configured ? "CONNECT FYERS" : "SETUP FYERS .ENV";
+      const isExpired = Boolean(snap.error && String(snap.error).toLowerCase().includes("expir"));
+      badge.textContent = isExpired ? "TOKEN EXPIRED — RECONNECT" : (snap.configured ? "CONNECT FYERS" : "SETUP FYERS");
       banner?.classList.remove("hidden");
+      document.getElementById("stale-badge")?.classList.add("hidden");
       if (bannerMsg && snap.error) {
-        bannerMsg.textContent = `${snap.error}. Real-time NIFTY Spot, Option Chain & Charts stream directly from Fyers API v3 (no mock data).`;
+        bannerMsg.textContent = isExpired
+          ? "Fyers Token Expired — click Connect Fyers OAuth to reconnect for today."
+          : `${snap.error}. Real-time Spot, Option Chain & Charts stream directly from Fyers API v3.`;
       }
     }
 
@@ -578,6 +760,10 @@ class TerminalApp {
     }
     if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
     if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
+    const stradEl = document.getElementById("hdr-straddle");
+    const vixEl = document.getElementById("hdr-vix");
+    if (stradEl) stradEl.textContent = snap.atm_straddle != null ? `₹${Number(snap.atm_straddle).toFixed(1)}` : "--";
+    if (vixEl) vixEl.textContent = snap.india_vix != null ? String(snap.india_vix) : "--";
 
     this.lastSnap = snap;
     if (snap.lot_size) this.scalpLotSize = snap.lot_size;

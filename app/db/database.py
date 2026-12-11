@@ -66,6 +66,26 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 async def init_db() -> None:
     # Import models so metadata is registered before create_all
     from app.db import models  # noqa: F401
+    from sqlalchemy import text
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if settings.DATABASE_URL.startswith("sqlite"):
+            migrations = [
+                ("orders", "oco_group_id", "VARCHAR(64)"),
+                ("positions", "scale_out_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("positions", "scale_out_done", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("risk_settings", "use_bid_ask_fill", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("risk_settings", "slippage_pct", "FLOAT NOT NULL DEFAULT 0.0"),
+                ("risk_settings", "auto_scale_out", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("risk_settings", "auto_square_off_time", "VARCHAR(10) NOT NULL DEFAULT '15:15'"),
+                ("risk_settings", "daily_profit_lock", "FLOAT NOT NULL DEFAULT 0.0"),
+                ("risk_settings", "max_trades_per_day", "INTEGER NOT NULL DEFAULT 50"),
+                ("risk_settings", "cooldown_minutes", "INTEGER NOT NULL DEFAULT 0"),
+                ("risk_settings", "last_loss_at", "DATETIME"),
+            ]
+            for table, col, col_def in migrations:
+                res = await conn.execute(text(f"PRAGMA table_info({table});"))
+                existing_cols = {row[1] for row in res.fetchall()}
+                if col not in existing_cols:
+                    await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def};"))

@@ -20,6 +20,7 @@ from app.market.greeks import (
     is_valid_price,
     round_to_tick,
 )
+from app.market.replay_feed import ReplayMarketFeed
 from app.market.symbol_master import symbol_master
 
 settings = get_settings()
@@ -36,6 +37,8 @@ class MarketFeedManager:
         self.mode: str = "fyers"
         self.access_token: Optional[str] = None
         self.active_underlying: str = NIFTY_SPOT_SYMBOL
+        self.replay_feed = ReplayMarketFeed()
+        self._replay_task: Optional[asyncio.Task] = None
         self.latest_ticks: dict[str, dict[str, Any]] = {}
         self.latest_snapshot: dict[str, Any] = self._disconnected_snapshot()
         self.last_tick_ts: float = 0.0
@@ -139,9 +142,7 @@ class MarketFeedManager:
 
             def on_message(message: dict[str, Any]) -> None:
                 if self._loop and self._running:
-                    self._loop.call_soon_threadsafe(
-                        lambda m=message: asyncio.create_task(self._handle_ws_tick(m))
-                    )
+                    asyncio.run_coroutine_threadsafe(self._handle_ws_tick(message), self._loop)
 
             def on_error(message: Any) -> None:
                 self._last_error = str(message)
@@ -172,14 +173,14 @@ class MarketFeedManager:
     async def _option_chain_loop(self) -> None:
         while self._running:
             try:
-                if self.access_token:
+                if self.mode == "fyers" and self.access_token:
                     await self._refresh_option_chain()
-                await asyncio.sleep(3.0)
+                await asyncio.sleep(settings.OPTION_CHAIN_POLL_SEC)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 self._last_error = str(exc)
-                await asyncio.sleep(5.0)
+                await asyncio.sleep(settings.OPTION_CHAIN_POLL_SEC)
 
     async def _refresh_option_chain(self) -> None:
         if not self.access_token:
@@ -318,6 +319,15 @@ class MarketFeedManager:
 
             chain_rows.append({"strike": strike, "is_atm": strike == atm, "CE": ce, "PE": pe})
 
+        vix_data = data.get("indiavixData") or {}
+        india_vix = round(float(vix_data.get("ltp") or 0.0), 2) if vix_data.get("ltp") else None
+        atm_row_found = next((r for r in chain_rows if r["is_atm"]), None)
+        atm_straddle = (
+            round(float(atm_row_found["CE"]["ltp"]) + float(atm_row_found["PE"]["ltp"]), 2)
+            if atm_row_found
+            else None
+        )
+
         self.last_tick_ts = time.time()
         self.latest_snapshot = {
             "timestamp": self.last_tick_ts,
@@ -333,6 +343,8 @@ class MarketFeedManager:
             "expiry_ts": self.selected_expiry_ts,
             "expiries": self.expiries,
             "atm_strike": atm,
+            "atm_straddle": atm_straddle,
+            "india_vix": india_vix,
             "pcr": calculate_pcr(total_pe_oi, total_ce_oi),
             "total_ce_oi": total_ce_oi,
             "total_pe_oi": total_pe_oi,
@@ -451,7 +463,7 @@ class MarketFeedManager:
         self.active_underlying = underlying
         self.selected_expiry_ts = ""
         self.expiries = []
-        if self.access_token:
+        if self.mode == "fyers" and self.access_token:
             await self._refresh_option_chain()
             self._start_fyers_socket()
         return {
@@ -459,6 +471,50 @@ class MarketFeedManager:
             "query_symbol": symbol_master.resolve_optionchain_symbol(self.active_underlying),
             "lot_size": symbol_master.get_lot_size(self.active_underlying),
         }
+
+    async def start_replay(self, speed: int = 1) -> dict[str, Any]:
+        self.mode = "replay"
+        self.replay_feed.speed = max(1, min(10, speed))
+        if self._replay_task and not self._replay_task.done():
+            return {"mode": "replay", "speed": self.replay_feed.speed}
+
+        async def _replay_loop() -> None:
+            while self._running and self.mode == "replay":
+                snap = self.replay_feed.next_snapshot()
+                ticks = snap.pop("ticks", {})
+                valid_ticks = {}
+                for s, t in ticks.items():
+                    if is_valid_price(t.get("ltp")):
+                        self.latest_ticks[s] = t
+                        valid_ticks[s] = t
+                self.last_tick_ts = time.time()
+                self.latest_snapshot = snap
+                for listener in self.tick_listeners:
+                    try:
+                        await listener(valid_ticks)
+                    except Exception:
+                        pass
+                await self._broadcast(snap)
+                await asyncio.sleep(max(0.1, 1.0 / self.replay_feed.speed))
+
+        self._replay_task = asyncio.create_task(_replay_loop())
+        return {"mode": "replay", "speed": self.replay_feed.speed}
+
+    async def stop_replay(self) -> dict[str, Any]:
+        self.mode = "fyers"
+        if self._replay_task:
+            self._replay_task.cancel()
+            try:
+                await self._replay_task
+            except asyncio.CancelledError:
+                pass
+            self._replay_task = None
+        if self.access_token:
+            await self._refresh_option_chain()
+        else:
+            self.latest_snapshot = self._disconnected_snapshot()
+            await self._broadcast(self.latest_snapshot)
+        return {"mode": "fyers"}
 
 
 market_manager = MarketFeedManager()
@@ -482,6 +538,23 @@ async def list_instruments(
 ):
     await symbol_master.ensure_loaded()
     return {"items": symbol_master.search(q, segment=segment, limit=60)}
+
+
+class ReplayStartRequest(BaseModel):
+    speed: int = 1
+
+
+@router.post("/replay/start")
+async def api_start_replay(
+    body: ReplayStartRequest = ReplayStartRequest(),
+    current_user: User = Depends(get_current_user),
+):
+    return await market_manager.start_replay(body.speed)
+
+
+@router.post("/replay/stop")
+async def api_stop_replay(current_user: User = Depends(get_current_user)):
+    return await market_manager.stop_replay()
 
 
 @router.post("/underlying")

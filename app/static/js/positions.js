@@ -23,6 +23,11 @@ export class PositionsController {
       const action = btn.dataset.posAction;
       if (action === "EXIT") {
         await this.exitPosition(id);
+      } else if (action === "HALF") {
+        await this.exitHalfPosition(id);
+      } else if (action === "NUDGE_SL") {
+        const delta = Number(btn.dataset.delta || 0);
+        await this.nudgeSl(id, delta);
       } else if (action === "MODIFY") {
         this.openSlModal(id);
       }
@@ -146,7 +151,10 @@ export class PositionsController {
               <td class="text-[11px] text-slate-300">${slTxt} / ${tgtTxt}</td>
               <td class="font-bold ${mtmCls}" data-f="pos-mtm">${fmtINR(p.unrealized_pnl)}</td>
               <td class="text-right space-x-1">
+                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="-5" data-id="${p.id}" title="SL -5">-5</button>
+                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="5" data-id="${p.id}" title="SL +5">+5</button>
                 <button class="btn-micro bg-[#262c3d] text-slate-200" data-pos-action="MODIFY" data-id="${p.id}">SL/Tgt</button>
+                ${p.lots >= 2 ? `<button class="btn-micro bg-amber-600/80 text-white" data-pos-action="HALF" data-id="${p.id}" title="Exit 50% Lots">50%</button>` : ""}
                 <button class="btn-micro bg-red-600/80 text-white" data-pos-action="EXIT" data-id="${p.id}">Exit</button>
               </td>
             </tr>
@@ -223,6 +231,43 @@ export class PositionsController {
         btn.disabled = false;
         btn.textContent = "Exit";
       }
+      showToast(err.message, "error");
+    }
+  }
+
+  async exitHalfPosition(id) {
+    const pos = this.positions.find((p) => p.id === id);
+    if (!pos || pos.lots < 2) return;
+    const halfLots = Math.max(1, Math.floor(pos.lots / 2));
+    try {
+      await apiFetch(`/api/trading/positions/${id}/exit`, {
+        method: "POST",
+        body: JSON.stringify({ lots: halfLots }),
+      });
+      showToast(`Booked 50% (${halfLots}L)`, "success");
+      await Promise.all([this.refresh(), Promise.resolve(this.onChanged?.())]);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async nudgeSl(id, delta) {
+    const pos = this.positions.find((p) => p.id === id);
+    if (!pos) return;
+    const baseSl = pos.sl_price ?? pos.ltp;
+    const nextSl = Math.max(0.05, Math.round((baseSl + delta) * 20) / 20);
+    try {
+      await apiFetch(`/api/trading/positions/${id}/sl-target`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          sl_price: nextSl,
+          target_price: pos.target_price,
+          tsl_offset: pos.tsl_offset,
+        }),
+      });
+      showToast(`SL nudged to ₹${nextSl.toFixed(2)}`, "info");
+      await this.refresh();
+    } catch (err) {
       showToast(err.message, "error");
     }
   }

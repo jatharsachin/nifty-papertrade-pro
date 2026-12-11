@@ -20,7 +20,12 @@ export class ChartInstance {
     this.priceLines = [];
     this.trendSeriesList = [];
     this.emaSeries = null;
+    this.ema21Series = null;
     this.emaEnabled = false;
+    this.vwapSeries = null;
+    this.vwapEnabled = false;
+    this.stSeries = null;
+    this.stEnabled = false;
   }
 
   init() {
@@ -124,15 +129,77 @@ export class ChartInstance {
       priceLineVisible: false,
       lastValueVisible: false,
     });
-    this.emaSeries.setData(calcEma(9));
-
-    this.ema21Series = this.chart.addLineSeries({
+    this.emaSeries = this.chart.addLineSeries({
       color: "#ec4899",
       lineWidth: 1.5,
       priceLineVisible: false,
       lastValueVisible: false,
     });
     this.ema21Series.setData(calcEma(21));
+  }
+
+  toggleVwap(enabled) {
+    this.vwapEnabled = enabled;
+    if (this.vwapSeries) {
+      try { this.chart?.removeSeries(this.vwapSeries); } catch {}
+      this.vwapSeries = null;
+    }
+    if (!this.vwapEnabled || this.candles.length < 2) return;
+    let cumPv = 0;
+    let cumV = 0;
+    const data = this.candles.map((c) => {
+      const typical = (c.high + c.low + c.close) / 3;
+      const vol = c.volume || 1;
+      cumPv += typical * vol;
+      cumV += vol;
+      return { time: c.time, value: Number((cumPv / cumV).toFixed(2)) };
+    });
+    this.vwapSeries = this.chart.addLineSeries({
+      color: "#a855f7",
+      lineWidth: 1.5,
+      lineStyle: 2,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    this.vwapSeries.setData(data);
+  }
+
+  toggleSupertrend(enabled) {
+    this.stEnabled = enabled;
+    if (this.stSeries) {
+      try { this.chart?.removeSeries(this.stSeries); } catch {}
+      this.stSeries = null;
+    }
+    if (!this.stEnabled || this.candles.length < 12) return;
+    const period = 10;
+    const mult = 3.0;
+    const data = [];
+    let prevAtr = 0;
+    let upperBand = 0;
+    let lowerBand = 0;
+    let inUptrend = true;
+
+    for (let i = 0; i < this.candles.length; i++) {
+      const c = this.candles[i];
+      const prevC = i > 0 ? this.candles[i - 1].close : c.open;
+      const tr = Math.max(c.high - c.low, Math.abs(c.high - prevC), Math.abs(c.low - prevC));
+      prevAtr = i < period ? (prevAtr * i + tr) / (i + 1) : (prevAtr * (period - 1) + tr) / period;
+      const hl2 = (c.high + c.low) / 2;
+      const basicUpper = hl2 + mult * prevAtr;
+      const basicLower = hl2 - mult * prevAtr;
+      upperBand = i === 0 || basicUpper < upperBand || prevC > upperBand ? basicUpper : upperBand;
+      lowerBand = i === 0 || basicLower > lowerBand || prevC < lowerBand ? basicLower : lowerBand;
+      if (inUptrend && c.close < lowerBand) inUptrend = false;
+      else if (!inUptrend && c.close > upperBand) inUptrend = true;
+      data.push({ time: c.time, value: Number((inUptrend ? lowerBand : upperBand).toFixed(2)) });
+    }
+    this.stSeries = this.chart.addLineSeries({
+      color: "#14b8a6",
+      lineWidth: 1.8,
+      priceLineVisible: false,
+      lastValueVisible: false,
+    });
+    this.stSeries.setData(data);
   }
 
   clearDrawings() {
@@ -160,6 +227,8 @@ export class ChartInstance {
         this.series.setData(this.candles);
         this.lastBar = this.candles.length > 0 ? { ...this.candles[this.candles.length - 1] } : null;
         this.toggleEma(this.emaEnabled);
+        this.toggleVwap(this.vwapEnabled);
+        this.toggleSupertrend(this.stEnabled);
         this.chart?.timeScale().fitContent();
       }
     } catch {}
@@ -214,6 +283,8 @@ export class ChartController {
     this.resolution = prefs.resolution || "1";
     this.drawMode = null;
     this.emaEnabled = Boolean(prefs.emaEnabled);
+    this.vwapEnabled = Boolean(prefs.vwapEnabled);
+    this.stEnabled = Boolean(prefs.stEnabled);
     this.layoutMode = prefs.layoutMode || "3x"; // "1x" | "2x" | "3x"
 
     const resetDraw = () => this.setDrawMode(null);
@@ -256,6 +327,12 @@ export class ChartController {
     this.primary.emaEnabled = this.emaEnabled;
     this.secondary.emaEnabled = this.emaEnabled;
     this.tertiary.emaEnabled = this.emaEnabled;
+    this.primary.vwapEnabled = this.vwapEnabled;
+    this.secondary.vwapEnabled = this.vwapEnabled;
+    this.tertiary.vwapEnabled = this.vwapEnabled;
+    this.primary.stEnabled = this.stEnabled;
+    this.secondary.stEnabled = this.stEnabled;
+    this.tertiary.stEnabled = this.stEnabled;
     this.primary.init();
     this.secondary.init();
     this.tertiary.init();
@@ -318,6 +395,24 @@ export class ChartController {
       this.primary.toggleEma(this.emaEnabled);
       this.secondary.toggleEma(this.emaEnabled);
       this.tertiary.toggleEma(this.emaEnabled);
+    });
+    document.getElementById("tool-vwap")?.addEventListener("click", (e) => {
+      this.vwapEnabled = !this.vwapEnabled;
+      savePref("vwapEnabled", this.vwapEnabled);
+      e.currentTarget.classList.toggle("bg-purple-500/20", this.vwapEnabled);
+      e.currentTarget.classList.toggle("text-purple-300", this.vwapEnabled);
+      this.primary.toggleVwap(this.vwapEnabled);
+      this.secondary.toggleVwap(this.vwapEnabled);
+      this.tertiary.toggleVwap(this.vwapEnabled);
+    });
+    document.getElementById("tool-st")?.addEventListener("click", (e) => {
+      this.stEnabled = !this.stEnabled;
+      savePref("stEnabled", this.stEnabled);
+      e.currentTarget.classList.toggle("bg-teal-500/20", this.stEnabled);
+      e.currentTarget.classList.toggle("text-teal-300", this.stEnabled);
+      this.primary.toggleSupertrend(this.stEnabled);
+      this.secondary.toggleSupertrend(this.stEnabled);
+      this.tertiary.toggleSupertrend(this.stEnabled);
     });
     document.getElementById("tool-clear")?.addEventListener("click", () => {
       this.primary.clearDrawings();

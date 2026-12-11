@@ -137,3 +137,35 @@ async def evaluate_daily_max_loss(
         await exit_all_positions_for_user(db, user, price_lookup, reason="MAX_LOSS_KILL_SWITCH")
         return True
     return False
+
+
+async def evaluate_auto_square_off(
+    db: AsyncSession,
+    user: User,
+    price_lookup: dict[str, float],
+) -> bool:
+    """Auto square-off all open positions & pending orders at configured IST time (default 15:15)."""
+    from zoneinfo import ZoneInfo
+
+    risk_res = await db.execute(select(RiskSettings).where(RiskSettings.user_id == user.id))
+    risk = risk_res.scalar_one_or_none()
+    if not risk or not risk.auto_square_off_time:
+        return False
+
+    try:
+        hh, mm = [int(x) for x in risk.auto_square_off_time.split(":")]
+    except Exception:
+        return False
+
+    now_ist = datetime.now(ZoneInfo("Asia/Kolkata"))
+    # Only trigger during weekday market close window (15:15 - 15:30 IST)
+    if now_ist.weekday() >= 5:
+        return False
+    if (now_ist.hour, now_ist.minute) >= (hh, mm) and now_ist.hour < 16:
+        open_pos_res = await db.execute(
+            select(Position).where(Position.user_id == user.id, Position.is_open.is_(True))
+        )
+        if open_pos_res.scalar_one_or_none() is not None:
+            await exit_all_positions_for_user(db, user, price_lookup, reason="AUTO_SQUARE_OFF_MIS")
+            return True
+    return False

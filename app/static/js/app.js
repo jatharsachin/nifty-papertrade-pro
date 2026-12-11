@@ -572,6 +572,7 @@ class TerminalApp {
     if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
     if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
 
+    this.lastSnap = snap;
     if (snap.lot_size) this.scalpLotSize = snap.lot_size;
     if (Array.isArray(snap.chain) && snap.chain.length > 0) {
       const ceSel = document.getElementById("scalp-ce-select");
@@ -592,17 +593,22 @@ class TerminalApp {
       if (ceRow?.CE) {
         this.atmCe = ceRow.CE;
         const ceLbl = document.getElementById("scalp-ce-label");
-        const ceDlt = document.getElementById("scalp-ce-delta");
+        const ceBid = document.getElementById("scalp-ce-bid");
+        const ceAsk = document.getElementById("scalp-ce-ask");
         if (ceLbl) ceLbl.textContent = `₹${Number(ceRow.CE.ltp).toFixed(2)}`;
-        if (ceDlt) ceDlt.textContent = `Δ ${Number(ceRow.CE.delta || 0).toFixed(2)}`;
+        if (ceBid) ceBid.textContent = Number(ceRow.CE.bid || ceRow.CE.ltp).toFixed(2);
+        if (ceAsk) ceAsk.textContent = Number(ceRow.CE.ask || ceRow.CE.ltp).toFixed(2);
       }
       if (peRow?.PE) {
         this.atmPe = peRow.PE;
         const peLbl = document.getElementById("scalp-pe-label");
-        const peDlt = document.getElementById("scalp-pe-delta");
+        const peBid = document.getElementById("scalp-pe-bid");
+        const peAsk = document.getElementById("scalp-pe-ask");
         if (peLbl) peLbl.textContent = `₹${Number(peRow.PE.ltp).toFixed(2)}`;
-        if (peDlt) peDlt.textContent = `Δ ${Number(peRow.PE.delta || 0).toFixed(2)}`;
+        if (peBid) peBid.textContent = Number(peRow.PE.bid || peRow.PE.ltp).toFixed(2);
+        if (peAsk) peAsk.textContent = Number(peRow.PE.ask || peRow.PE.ltp).toFixed(2);
       }
+      this._syncScalpLots?.();
     }
 
     const totalOi = (snap.total_ce_oi || 0) + (snap.total_pe_oi || 0);
@@ -624,7 +630,13 @@ class TerminalApp {
     this.optionChain.render(snap);
     this.orderPanel.onSnapshot(snap);
     this.positions.onSnapshot(snap);
-    this.chart.onSnapshot(snap);
+    const liveMtmEl = document.getElementById("scalp-live-mtm");
+    const posMtmEl = document.getElementById("pos-total-mtm");
+    if (liveMtmEl && posMtmEl) {
+      liveMtmEl.textContent = posMtmEl.textContent;
+      liveMtmEl.className = posMtmEl.className;
+    }
+    this.chart.onSnapshot(snap, this.atmCe, this.atmPe);
   }
 
   async refreshPortfolio() {

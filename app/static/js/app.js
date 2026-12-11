@@ -299,50 +299,82 @@ class TerminalApp {
   _bindScalper() {
     const prefs = loadPrefs();
     this.scalpLots = Number(prefs.scalpLots || 1);
+    this.scalpLotSize = 75;
+    this.scalpCeStrike = prefs.scalpCeStrike ? Number(prefs.scalpCeStrike) : null;
+    this.scalpPeStrike = prefs.scalpPeStrike ? Number(prefs.scalpPeStrike) : null;
     this.atmCe = null;
     this.atmPe = null;
 
     const bar = document.getElementById("power-scalper-bar");
-    if (bar && prefs.scalperHidden) {
-      bar.classList.add("hidden");
-    }
+    const chartCol = document.getElementById("terminal-chart-col");
+    const applyScalperLayout = (hidden) => {
+      bar?.classList.toggle("hidden", hidden);
+      if (chartCol) {
+        chartCol.className = hidden
+          ? "lg:col-span-12 pro-card overflow-hidden"
+          : "lg:col-span-8 pro-card overflow-hidden";
+      }
+      requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());
+    };
+    if (prefs.scalperHidden) applyScalperLayout(true);
+
     const slInput = document.getElementById("scalp-sl-pts");
     const tgtInput = document.getElementById("scalp-tgt-pts");
+    const tslInput = document.getElementById("scalp-tsl-pts");
     if (slInput && prefs.scalpSlPts) slInput.value = prefs.scalpSlPts;
     if (tgtInput && prefs.scalpTgtPts) tgtInput.value = prefs.scalpTgtPts;
+    if (tslInput && prefs.scalpTslPts) tslInput.value = prefs.scalpTslPts;
     slInput?.addEventListener("input", () => savePref("scalpSlPts", slInput.value));
     tgtInput?.addEventListener("input", () => savePref("scalpTgtPts", tgtInput.value));
+    tslInput?.addEventListener("input", () => savePref("scalpTslPts", tslInput.value));
 
-    document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
-      b.className = Number(b.dataset.scalpLot) === this.scalpLots
-        ? "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold bg-blue-600 text-white"
-        : "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white";
-    });
+    const updateLotDisplay = () => {
+      const lbl = document.getElementById("scalp-qty-display");
+      if (lbl) lbl.textContent = `${this.scalpLots} Lot (${this.scalpLots * this.scalpLotSize})`;
+      document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
+        b.className = Number(b.dataset.scalpLot) === this.scalpLots
+          ? "scalp-lot-btn py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white"
+          : "scalp-lot-btn py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white";
+      });
+    };
+    updateLotDisplay();
 
     document.getElementById("btn-toggle-scalper")?.addEventListener("click", () => {
-      const hidden = bar?.classList.toggle("hidden");
-      savePref("scalperHidden", Boolean(hidden));
+      const hidden = !bar?.classList.contains("hidden");
+      applyScalperLayout(hidden);
+      savePref("scalperHidden", hidden);
     });
 
     document.querySelectorAll(".scalp-lot-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.scalpLots = Number(btn.dataset.scalpLot || 1);
         savePref("scalpLots", this.scalpLots);
-        document.querySelectorAll(".scalp-lot-btn").forEach((b) => {
-          b.className = b === btn
-            ? "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold bg-blue-600 text-white"
-            : "scalp-lot-btn px-2.5 py-1 rounded text-xs font-bold text-slate-400 hover:text-white";
-        });
+        updateLotDisplay();
       });
     });
 
+    document.getElementById("scalp-ce-select")?.addEventListener("change", (e) => {
+      this.scalpCeStrike = Number(e.target.value);
+      savePref("scalpCeStrike", this.scalpCeStrike);
+    });
+    document.getElementById("scalp-pe-select")?.addEventListener("change", (e) => {
+      this.scalpPeStrike = Number(e.target.value);
+      savePref("scalpPeStrike", this.scalpPeStrike);
+    });
+
+    document.getElementById("btn-scalp-exit-all")?.addEventListener("click", async () => {
+      document.getElementById("btn-exit-all")?.click();
+    });
+
     const fireScalp = async (leg, side) => {
-      if (!leg) return showToast("Wait for live Fyers ATM option data", "error");
-      const slPts = Number(document.getElementById("scalp-sl-pts")?.value || 0);
-      const tgtPts = Number(document.getElementById("scalp-tgt-pts")?.value || 0);
+      if (!leg) return showToast("Wait for live Fyers option data", "error");
+      const slPts = Number(slInput?.value || 0);
+      const tgtPts = Number(tgtInput?.value || 0);
+      const tslPts = Number(tslInput?.value || 0);
       const ltp = Number(leg.ltp || 0);
       const sl_price = slPts > 0 ? (side === "BUY" ? Math.max(0.05, ltp - slPts) : ltp + slPts) : null;
       const target_price = tgtPts > 0 ? (side === "BUY" ? ltp + tgtPts : Math.max(0.05, ltp - tgtPts)) : null;
+      const tsl_offset = tslPts > 0 ? tslPts : null;
 
       try {
         const order = await apiFetch("/api/trading/orders", {
@@ -357,6 +389,7 @@ class TerminalApp {
             lots: this.scalpLots,
             sl_price,
             target_price,
+            tsl_offset,
           }),
         });
         showToast(`Scalp ${order.side} ${order.strike} ${order.option_type} (${order.status})`, "success");
@@ -434,15 +467,36 @@ class TerminalApp {
     if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
     if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
 
-    if (Array.isArray(snap.chain)) {
-      const atmRow = snap.chain.find((r) => r.is_atm);
-      if (atmRow) {
-        this.atmCe = atmRow.CE;
-        this.atmPe = atmRow.PE;
+    if (snap.lot_size) this.scalpLotSize = snap.lot_size;
+    if (Array.isArray(snap.chain) && snap.chain.length > 0) {
+      const ceSel = document.getElementById("scalp-ce-select");
+      const peSel = document.getElementById("scalp-pe-select");
+      const atmStrike = snap.atm_strike || snap.chain[0].strike;
+      if (ceSel && ceSel.options.length === 0) {
+        ceSel.innerHTML = snap.chain.map((r) => `<option value="${r.strike}">${r.strike} CE</option>`).join("");
+        ceSel.value = String(this.scalpCeStrike || atmStrike);
+      }
+      if (peSel && peSel.options.length === 0) {
+        peSel.innerHTML = snap.chain.map((r) => `<option value="${r.strike}">${r.strike} PE</option>`).join("");
+        peSel.value = String(this.scalpPeStrike || atmStrike);
+      }
+      const ceTargetStrike = Number(ceSel?.value || atmStrike);
+      const peTargetStrike = Number(peSel?.value || atmStrike);
+      const ceRow = snap.chain.find((r) => r.strike === ceTargetStrike) || snap.chain.find((r) => r.is_atm);
+      const peRow = snap.chain.find((r) => r.strike === peTargetStrike) || snap.chain.find((r) => r.is_atm);
+      if (ceRow?.CE) {
+        this.atmCe = ceRow.CE;
         const ceLbl = document.getElementById("scalp-ce-label");
+        const ceDlt = document.getElementById("scalp-ce-delta");
+        if (ceLbl) ceLbl.textContent = `₹${Number(ceRow.CE.ltp).toFixed(2)}`;
+        if (ceDlt) ceDlt.textContent = `Δ ${Number(ceRow.CE.delta || 0).toFixed(2)}`;
+      }
+      if (peRow?.PE) {
+        this.atmPe = peRow.PE;
         const peLbl = document.getElementById("scalp-pe-label");
-        if (ceLbl && atmRow.CE) ceLbl.textContent = `${atmRow.strike} CE ₹${Number(atmRow.CE.ltp).toFixed(2)}`;
-        if (peLbl && atmRow.PE) peLbl.textContent = `${atmRow.strike} PE ₹${Number(atmRow.PE.ltp).toFixed(2)}`;
+        const peDlt = document.getElementById("scalp-pe-delta");
+        if (peLbl) peLbl.textContent = `₹${Number(peRow.PE.ltp).toFixed(2)}`;
+        if (peDlt) peDlt.textContent = `Δ ${Number(peRow.PE.delta || 0).toFixed(2)}`;
       }
     }
 

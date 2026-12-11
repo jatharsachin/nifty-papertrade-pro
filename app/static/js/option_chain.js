@@ -137,6 +137,9 @@ export class OptionChainController {
         const ceItm = row.strike < spot ? "oc-itm-ce" : "";
         const peItm = row.strike > spot ? "oc-itm-pe" : "";
 
+        const ceOiPct = Math.min(100, Math.round(((ce.oi || 0) / maxOi) * 100));
+        const peOiPct = Math.min(100, Math.round(((pe.oi || 0) / maxOi) * 100));
+
         const strikePill = row.is_atm
           ? `<span class="px-2.5 py-0.5 rounded bg-[#334e68] text-white font-bold">${row.strike}</span>`
           : `<span class="px-2.5 py-0.5 rounded bg-[#1d2432] text-slate-200 font-semibold">${row.strike}</span>`;

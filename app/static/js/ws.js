@@ -1,0 +1,66 @@
+export class MarketWebSocket {
+  constructor(onSnapshot, onStatusChange) {
+    this.onSnapshot = onSnapshot;
+    this.onStatusChange = onStatusChange;
+    this.ws = null;
+    this.reconnectAttempts = 0;
+    this._latestSnapshot = null;
+    this._renderScheduled = false;
+    this._lastRenderTs = 0;
+    this._throttleMs = 250;
+  }
+
+  connect() {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${proto}//${window.location.host}/ws/market`;
+    this.ws = new WebSocket(url);
+
+    this.ws.onopen = () => {
+      this.reconnectAttempts = 0;
+      this.onStatusChange?.(true);
+    };
+
+    this.ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "market_snapshot" && msg.data) {
+          this._latestSnapshot = msg.data;
+          this._scheduleRender();
+        }
+      } catch {
+        // Ignore malformed messages
+      }
+    };
+
+    this.ws.onclose = (evt) => {
+      this.onStatusChange?.(false);
+      if (evt.code === 1008) {
+        window.location.href = "/login";
+        return;
+      }
+      this.reconnectAttempts += 1;
+      const delay = Math.min(15000, 1000 * Math.pow(1.5, Math.min(this.reconnectAttempts, 6)));
+      setTimeout(() => this.connect(), delay);
+    };
+
+    this.ws.onerror = () => {
+      this.ws?.close();
+    };
+  }
+
+  _scheduleRender() {
+    if (this._renderScheduled) return;
+    this._renderScheduled = true;
+    const now = performance.now();
+    const wait = Math.max(0, this._throttleMs - (now - this._lastRenderTs));
+    setTimeout(() => {
+      requestAnimationFrame(() => {
+        this._renderScheduled = false;
+        this._lastRenderTs = performance.now();
+        if (this._latestSnapshot) {
+          this.onSnapshot(this._latestSnapshot);
+        }
+      });
+    }, wait);
+  }
+}

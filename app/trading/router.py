@@ -1,0 +1,520 @@
+import csv
+import io
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.security import get_current_user
+from app.config import get_settings
+from app.db.database import get_db
+from app.db.models import Order, Position, RiskSettings, TradeHistory, User
+from app.market.greeks import format_nifty_option_symbol, is_valid_price, round_currency, round_to_tick
+from app.market.ws_manager import market_manager
+from app.trading.order_engine import order_engine
+from app.trading.risk_manager import exit_all_positions_for_user
+
+settings = get_settings()
+router = APIRouter(prefix="/api/trading", tags=["trading"])
+
+
+class PlaceOrderRequest(BaseModel):
+    strike: int
+    option_type: str = Field(pattern=r"^(CE|PE)$")
+    expiry: str
+    side: str = Field(pattern=r"^(BUY|SELL)$")
+    order_type: str = Field(default="MARKET", pattern=r"^(MARKET|LIMIT|SL|TSL)$")
+    lots: int = Field(ge=1, le=200)
+    price: Optional[float] = None
+    trigger_price: Optional[float] = None
+    trail_offset: Optional[float] = None
+    sl_price: Optional[float] = None
+    target_price: Optional[float] = None
+    tsl_offset: Optional[float] = None
+    symbol: Optional[str] = None
+
+
+class ModifySLTargetRequest(BaseModel):
+    sl_price: Optional[float] = None
+    target_price: Optional[float] = None
+    tsl_offset: Optional[float] = None
+
+
+class PartialExitRequest(BaseModel):
+    lots: Optional[int] = Field(default=None, ge=1)
+
+
+class RiskUpdateRequest(BaseModel):
+    daily_max_loss: float = Field(ge=500.0)
+    auto_exit_on_max_loss: bool = True
+    max_open_lots: int = Field(ge=1, le=500)
+    reset_kill_switch: bool = False
+
+
+def _serialize_order(o: Order) -> dict:
+    return {
+        "id": o.id,
+        "symbol": o.symbol,
+        "strike": o.strike,
+        "option_type": o.option_type,
+        "expiry": o.expiry,
+        "side": o.side,
+        "order_type": o.order_type,
+        "qty": o.qty,
+        "lots": o.lots,
+        "price": o.price,
+        "trigger_price": o.trigger_price,
+        "trail_offset": o.trail_offset,
+        "filled_price": o.filled_price,
+        "status": o.status,
+        "rejection_reason": o.rejection_reason,
+        "margin_blocked": o.margin_blocked,
+        "charges": o.charges,
+        "created_at": o.created_at.isoformat() if o.created_at else None,
+        "filled_at": o.filled_at.isoformat() if o.filled_at else None,
+    }
+
+
+def _serialize_position(p: Position, live_ltp: Optional[float]) -> dict:
+    ltp = round_to_tick(live_ltp) if is_valid_price(live_ltp) else p.last_price
+    if p.side == "BUY":
+        unrealized = (ltp - p.avg_price) * p.qty
+    else:
+        unrealized = (p.avg_price - ltp) * p.qty
+    return {
+        "id": p.id,
+        "symbol": p.symbol,
+        "strike": p.strike,
+        "option_type": p.option_type,
+        "expiry": p.expiry,
+        "side": p.side,
+        "qty": p.qty,
+        "lots": p.lots,
+        "avg_price": p.avg_price,
+        "ltp": ltp,
+        "unrealized_pnl": round_currency(unrealized),
+        "realized_pnl": p.realized_pnl,
+        "margin_blocked": p.margin_blocked,
+        "sl_price": p.sl_price,
+        "target_price": p.target_price,
+        "tsl_offset": p.tsl_offset,
+        "is_open": p.is_open,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+@router.post("/orders")
+async def place_order(
+    body: PlaceOrderRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    sym = body.symbol or format_nifty_option_symbol(body.expiry, body.strike, body.option_type)
+    ltp = market_manager.get_ltp(sym)
+    if not is_valid_price(ltp):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Live market price unavailable for {sym}. Ensure feed is active.",
+        )
+    try:
+        order = await order_engine.place_order(
+            db,
+            current_user,
+            strike=body.strike,
+            option_type=body.option_type,
+            expiry=body.expiry,
+            side=body.side,
+            order_type=body.order_type,
+            lots=body.lots,
+            ltp=ltp,
+            price=body.price,
+            trigger_price=body.trigger_price,
+            trail_offset=body.trail_offset,
+            sl_price=body.sl_price,
+            target_price=body.target_price,
+            tsl_offset=body.tsl_offset,
+            symbol=sym,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return _serialize_order(order)
+
+
+@router.delete("/orders/{order_id}")
+async def cancel_order(
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lock = order_engine.get_user_lock(current_user.id)
+    async with lock:
+        res = await db.execute(
+            select(Order).where(Order.id == order_id, Order.user_id == current_user.id)
+        )
+        order = res.scalar_one_or_none()
+        if not order:
+            raise HTTPException(status_code=404, detail="Order not found")
+        if order.status != "OPEN":
+            raise HTTPException(status_code=400, detail=f"Cannot cancel order in {order.status} state")
+        order.status = "CANCELLED"
+        order.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        return _serialize_order(order)
+
+
+@router.get("/orders")
+async def list_orders(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    stmt = select(Order).where(Order.user_id == current_user.id)
+    if status:
+        stmt = stmt.where(Order.status == status.upper())
+    stmt = stmt.order_by(desc(Order.created_at)).limit(limit)
+    res = await db.execute(stmt)
+    return [_serialize_order(o) for o in res.scalars().all()]
+
+
+@router.get("/positions")
+async def list_positions(
+    include_closed: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    stmt = select(Position).where(Position.user_id == current_user.id)
+    if not include_closed:
+        stmt = stmt.where(Position.is_open.is_(True))
+    stmt = stmt.order_by(desc(Position.created_at))
+    res = await db.execute(stmt)
+    items = []
+    for p in res.scalars().all():
+        live_ltp = market_manager.get_ltp(p.symbol)
+        items.append(_serialize_position(p, live_ltp))
+    return items
+
+
+@router.patch("/positions/{position_id}/sl-target")
+async def modify_position_sl_target(
+    position_id: int,
+    body: ModifySLTargetRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lock = order_engine.get_user_lock(current_user.id)
+    async with lock:
+        res = await db.execute(
+            select(Position).where(
+                Position.id == position_id,
+                Position.user_id == current_user.id,
+                Position.is_open.is_(True),
+            )
+        )
+        pos = res.scalar_one_or_none()
+        if not pos:
+            raise HTTPException(status_code=404, detail="Open position not found")
+        pos.sl_price = round_to_tick(body.sl_price) if is_valid_price(body.sl_price) else None
+        pos.target_price = round_to_tick(body.target_price) if is_valid_price(body.target_price) else None
+        pos.tsl_offset = round_to_tick(body.tsl_offset) if is_valid_price(body.tsl_offset) else None
+        if pos.tsl_offset:
+            pos.tsl_peak_price = market_manager.get_ltp(pos.symbol) or pos.last_price
+        pos.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        return _serialize_position(pos, market_manager.get_ltp(pos.symbol))
+
+
+@router.post("/positions/{position_id}/exit")
+async def exit_position(
+    position_id: int,
+    body: PartialExitRequest = PartialExitRequest(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(Position).where(
+            Position.id == position_id,
+            Position.user_id == current_user.id,
+            Position.is_open.is_(True),
+        )
+    )
+    pos = res.scalar_one_or_none()
+    if not pos:
+        raise HTTPException(status_code=404, detail="Open position not found")
+
+    exit_lots = body.lots if body.lots is not None else pos.lots
+    if exit_lots > pos.lots:
+        raise HTTPException(status_code=400, detail=f"Cannot exit {exit_lots} lots; only {pos.lots} open")
+
+    ltp = market_manager.get_ltp(pos.symbol) or pos.last_price
+    exit_side = "SELL" if pos.side == "BUY" else "BUY"
+    order = await order_engine.place_order(
+        db,
+        current_user,
+        strike=pos.strike,
+        option_type=pos.option_type,
+        expiry=pos.expiry,
+        side=exit_side,
+        order_type="MARKET",
+        lots=exit_lots,
+        ltp=ltp,
+        symbol=pos.symbol,
+    )
+    return _serialize_order(order)
+
+
+@router.post("/exit-all")
+async def exit_all(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lock = order_engine.get_user_lock(current_user.id)
+    async with lock:
+        price_lookup = {
+            sym: float(t["ltp"])
+            for sym, t in market_manager.latest_ticks.items()
+            if is_valid_price(t.get("ltp"))
+        }
+        result = await exit_all_positions_for_user(db, current_user, price_lookup, reason="EXIT_ALL")
+        return result
+
+
+@router.get("/portfolio")
+async def get_portfolio(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    pos_res = await db.execute(
+        select(Position).where(Position.user_id == current_user.id, Position.is_open.is_(True))
+    )
+    open_positions = list(pos_res.scalars().all())
+    unrealized_mtm = 0.0
+    for p in open_positions:
+        ltp = market_manager.get_ltp(p.symbol) or p.last_price
+        if p.side == "BUY":
+            unrealized_mtm += (ltp - p.avg_price) * p.qty
+        else:
+            unrealized_mtm += (p.avg_price - ltp) * p.qty
+
+    risk_res = await db.execute(
+        select(RiskSettings).where(RiskSettings.user_id == current_user.id)
+    )
+    risk = risk_res.scalar_one_or_none()
+
+    net_realized = current_user.realized_pnl - current_user.total_charges
+    total_mtm = net_realized + unrealized_mtm
+
+    return {
+        "virtual_capital": round_currency(current_user.virtual_capital),
+        "available_margin": round_currency(current_user.available_margin),
+        "blocked_margin": round_currency(current_user.blocked_margin),
+        "realized_pnl": round_currency(current_user.realized_pnl),
+        "total_charges": round_currency(current_user.total_charges),
+        "unrealized_mtm": round_currency(unrealized_mtm),
+        "net_day_pnl": round_currency(total_mtm),
+        "equity": round_currency(current_user.virtual_capital + total_mtm),
+        "open_positions_count": len(open_positions),
+        "lot_size": settings.NIFTY_LOT_SIZE,
+        "risk": {
+            "daily_max_loss": risk.daily_max_loss if risk else settings.DEFAULT_DAILY_MAX_LOSS,
+            "auto_exit_on_max_loss": risk.auto_exit_on_max_loss if risk else True,
+            "kill_switch_triggered": risk.kill_switch_triggered if risk else False,
+            "max_open_lots": risk.max_open_lots if risk else 50,
+        },
+    }
+
+
+@router.put("/risk")
+async def update_risk(
+    body: RiskUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(RiskSettings).where(RiskSettings.user_id == current_user.id)
+    )
+    risk = res.scalar_one_or_none()
+    if not risk:
+        risk = RiskSettings(user_id=current_user.id)
+        db.add(risk)
+    risk.daily_max_loss = body.daily_max_loss
+    risk.auto_exit_on_max_loss = body.auto_exit_on_max_loss
+    risk.max_open_lots = body.max_open_lots
+    if body.reset_kill_switch:
+        risk.kill_switch_triggered = False
+    await db.commit()
+    return {
+        "daily_max_loss": risk.daily_max_loss,
+        "auto_exit_on_max_loss": risk.auto_exit_on_max_loss,
+        "kill_switch_triggered": risk.kill_switch_triggered,
+        "max_open_lots": risk.max_open_lots,
+    }
+
+
+@router.post("/reset-account")
+async def reset_account(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lock = order_engine.get_user_lock(current_user.id)
+    async with lock:
+        price_lookup = {
+            sym: float(t["ltp"])
+            for sym, t in market_manager.latest_ticks.items()
+            if is_valid_price(t.get("ltp"))
+        }
+        await exit_all_positions_for_user(db, current_user, price_lookup, reason="ACCOUNT_RESET")
+        current_user.virtual_capital = settings.DEFAULT_VIRTUAL_CAPITAL
+        current_user.available_margin = settings.DEFAULT_VIRTUAL_CAPITAL
+        current_user.blocked_margin = 0.0
+        current_user.realized_pnl = 0.0
+        current_user.total_charges = 0.0
+        risk_res = await db.execute(
+            select(RiskSettings).where(RiskSettings.user_id == current_user.id)
+        )
+        risk = risk_res.scalar_one_or_none()
+        if risk:
+            risk.kill_switch_triggered = False
+        await db.commit()
+        return {"status": "reset", "virtual_capital": current_user.virtual_capital}
+
+
+@router.get("/journal")
+async def get_journal(
+    limit: int = Query(default=200, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(TradeHistory)
+        .where(TradeHistory.user_id == current_user.id)
+        .order_by(desc(TradeHistory.exit_time))
+        .limit(limit)
+    )
+    trades = list(res.scalars().all())
+    total_trades = len(trades)
+    wins = [t for t in trades if t.net_pnl > 0]
+    losses = [t for t in trades if t.net_pnl <= 0]
+    gross_profit = sum(t.net_pnl for t in wins)
+    gross_loss = abs(sum(t.net_pnl for t in losses))
+    win_rate = round((len(wins) / total_trades) * 100.0, 2) if total_trades > 0 else 0.0
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (99.9 if gross_profit > 0 else 0.0)
+
+    return {
+        "summary": {
+            "total_trades": total_trades,
+            "wins": len(wins),
+            "losses": len(losses),
+            "win_rate": win_rate,
+            "profit_factor": profit_factor,
+            "total_net_pnl": round_currency(sum(t.net_pnl for t in trades)),
+            "total_charges": round_currency(sum(t.charges for t in trades)),
+        },
+        "trades": [
+            {
+                "id": t.id,
+                "symbol": t.symbol,
+                "strike": t.strike,
+                "option_type": t.option_type,
+                "expiry": t.expiry,
+                "side": t.side,
+                "qty": t.qty,
+                "entry_price": t.entry_price,
+                "exit_price": t.exit_price,
+                "gross_pnl": t.gross_pnl,
+                "charges": t.charges,
+                "net_pnl": t.net_pnl,
+                "exit_reason": t.exit_reason,
+                "entry_time": t.entry_time.isoformat() if t.entry_time else None,
+                "exit_time": t.exit_time.isoformat() if t.exit_time else None,
+            }
+            for t in trades
+        ],
+    }
+
+
+@router.get("/journal/csv")
+async def export_journal_csv(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(
+        select(TradeHistory)
+        .where(TradeHistory.user_id == current_user.id)
+        .order_by(desc(TradeHistory.exit_time))
+    )
+    trades = list(res.scalars().all())
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "ID",
+            "Symbol",
+            "Strike",
+            "Type",
+            "Expiry",
+            "Side",
+            "Qty",
+            "Entry Price",
+            "Exit Price",
+            "Gross PnL",
+            "Charges",
+            "Net PnL",
+            "Exit Reason",
+            "Entry Time",
+            "Exit Time",
+        ]
+    )
+    for t in trades:
+        writer.writerow(
+            [
+                t.id,
+                t.symbol,
+                t.strike,
+                t.option_type,
+                t.expiry,
+                t.side,
+                t.qty,
+                t.entry_price,
+                t.exit_price,
+                t.gross_pnl,
+                t.charges,
+                t.net_pnl,
+                t.exit_reason,
+                t.entry_time.isoformat() if t.entry_time else "",
+                t.exit_time.isoformat() if t.exit_time else "",
+            ]
+        )
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=nifty_papertrade_journal.csv"},
+    )
+
+
+@router.get("/storage-info")
+async def get_storage_info(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from pathlib import Path
+    from sqlalchemy import func
+
+    orders_cnt = (await db.execute(select(func.count(Order.id)).where(Order.user_id == current_user.id))).scalar() or 0
+    pos_cnt = (await db.execute(select(func.count(Position.id)).where(Position.user_id == current_user.id, Position.is_open.is_(True)))).scalar() or 0
+    trades_cnt = (await db.execute(select(func.count(TradeHistory.id)).where(TradeHistory.user_id == current_user.id))).scalar() or 0
+
+    db_file = Path("data/papertrade.db").resolve()
+    size_kb = round(db_file.stat().st_size / 1024.0, 1) if db_file.exists() else 0.0
+    return {
+        "db_path": str(db_file),
+        "size_kb": size_kb,
+        "orders_count": orders_cnt,
+        "open_positions_count": pos_cnt,
+        "closed_trades_count": trades_cnt,
+    }

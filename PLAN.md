@@ -1,0 +1,28 @@
+# NIFTY 50 Options Paper Trading Web Application — Build Plan
+
+- [x] **Phase 1: Foundation & Database**
+  - `requirements.txt`, `.env.example`, `Dockerfile`, `start.ps1`, `start.bat`
+  - `app/config.py` (Pydantic v2 settings, configurable lot size, charges, margins)
+  - `app/db/database.py` (SQLAlchemy async engine, SQLite WAL mode)
+  - `app/db/models.py` (`User`, `FyersToken`, `Order`, `Position`, `TradeHistory`, `RiskSettings`)
+- [ ] **Phase 2: Auth & Security**
+  - `app/auth/security.py` (`bcrypt` password hashing, JWT token creation/verification, HTTP-only cookie + Bearer support)
+  - `app/auth/router.py` (`/api/auth/register`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`)
+- [ ] **Phase 3: Market Data, Greeks & Feeds**
+  - `app/market/greeks.py` (Pure-Python Black-Scholes IV, Delta, Gamma, Theta, Vega, PCR, tick rounding)
+  - `app/market/fyers_client.py` (Fyers API v3 OAuth flow, token persistence, symbol master, option chain)
+  - `app/market/mock_feed.py` (Realistic off-market / weekend NIFTY Spot + Option Chain tick simulator)
+  - `app/market/ws_manager.py` (Unified feed manager, auto-reconnect, stale-tick detection, UI WS broadcast)
+- [ ] **Phase 4: Paper Order Engine, Margin & Risk**
+  - `app/trading/margin_engine.py` (Option Buying/Selling margin, hedge benefit, brokerage/STT/GST/exchange charges)
+  - `app/trading/order_engine.py` (Atomic Market, Limit, SL, TSL execution with per-user `asyncio.Lock`)
+  - `app/trading/risk_manager.py` (Daily max loss kill-switch, 1-click Exit All)
+  - `app/trading/router.py` (Orders, Positions, Portfolio, Journal, CSV export, Risk settings)
+- [ ] **Phase 5: FastAPI Entry & Lifespan**
+  - `app/main.py` (Lifespan DB init, feed startup, tick-to-order hook, static mount, WS endpoint)
+- [ ] **Phase 6: Neostox/TradingView Dark UI**
+  - `app/static/login.html`, `app/static/index.html`, `app/static/css/styles.css`
+  - `app/static/js/{api.js,ws.js,option_chain.js,order_panel.js,positions.js,chart.js,journal.js,app.js}`
+- [ ] **Phase 7: Testing & Verification**
+  - `tests/` (Pytest suite for Greeks, Margin, Order Engine, TSL, Auth/API)
+  - Live browser & WebSocket verification

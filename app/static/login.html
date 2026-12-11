@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login — NIFTY PaperTrade Pro</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+  <div class="terminal-panel w-full max-w-md p-6 shadow-2xl">
+    <div class="flex items-center justify-between mb-6">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight text-white">NIFTY PaperTrade <span class="text-blue-500">PRO</span></h1>
+        <p class="text-xs text-slate-400 mt-0.5">Real-Time Options Simulation Terminal</p>
+      </div>
+      <span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">PAPER ONLY</span>
+    </div>
+
+    <div class="flex border-b border-[#262c3d] mb-5">
+      <button id="tab-login" class="flex-1 pb-2.5 text-sm font-semibold border-b-2 border-blue-500 text-white">Sign In</button>
+      <button id="tab-register" class="flex-1 pb-2.5 text-sm font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200">Create Account</button>
+    </div>
+
+    <div id="auth-error" class="hidden mb-4 p-2.5 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-xs"></div>
+
+    <form id="login-form" class="space-y-4">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Username or Email</label>
+        <input id="login-ident" type="text" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="trader1" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Password</label>
+        <input id="login-pass" type="password" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="••••••••" />
+      </div>
+      <button type="submit" class="w-full py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm transition">Launch Terminal</button>
+    </form>
+
+    <form id="register-form" class="space-y-4 hidden">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Username</label>
+        <input id="reg-user" type="text" required minlength="3" class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="nifty_trader" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Email</label>
+        <input id="reg-email" type="email" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="trader@example.com" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Password (min 6 chars)</label>
+        <input id="reg-pass" type="password" required minlength="6" class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="••••••••" />
+      </div>
+      <button type="submit" class="w-full py-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">Create Paper Account (₹10,00,000)</button>
+    </form>
+  </div>
+
+  <script>
+    const tabLogin = document.getElementById("tab-login");
+    const tabReg = document.getElementById("tab-register");
+    const loginForm = document.getElementById("login-form");
+    const regForm = document.getElementById("register-form");
+    const errBox = document.getElementById("auth-error");
+
+    function showError(msg) {
+      errBox.textContent = msg;
+      errBox.classList.remove("hidden");
+    }
+    function clearError() {
+      errBox.classList.add("hidden");
+    }
+
+    tabLogin.addEventListener("click", () => {
+      clearError();
+      tabLogin.classList.add("border-blue-500", "text-white");
+      tabLogin.classList.remove("border-transparent", "text-slate-400");
+      tabReg.classList.remove("border-blue-500", "text-white");
+      tabReg.classList.add("border-transparent", "text-slate-400");
+      loginForm.classList.remove("hidden");
+      regForm.classList.add("hidden");
+    });
+
+    tabReg.addEventListener("click", () => {
+      clearError();
+      tabReg.classList.add("border-blue-500", "text-white");
+      tabReg.classList.remove("border-transparent", "text-slate-400");
+      tabLogin.classList.remove("border-blue-500", "text-white");
+      tabLogin.classList.add("border-transparent", "text-slate-400");
+      regForm.classList.remove("hidden");
+      loginForm.classList.add("hidden");
+    });
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username_or_email: document.getElementById("login-ident").value.trim(),
+          password: document.getElementById("login-pass").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return showError(data.detail || "Login failed");
+      window.location.href = "/";
+    });
+
+    regForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      clearError();
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: document.getElementById("reg-user").value.trim(),
+          email: document.getElementById("reg-email").value.trim(),
+          password: document.getElementById("reg-pass").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return showError(data.detail || "Registration failed");
+      window.location.href = "/";
+    });
+  </script>
+</body>
+</html>

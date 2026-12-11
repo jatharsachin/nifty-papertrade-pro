@@ -1,0 +1,378 @@
+import { apiFetch, fmtINR, showToast } from "./api.js";
+import { ChartController } from "./chart.js";
+import { JournalController } from "./journal.js";
+import { OptionChainController } from "./option_chain.js";
+import { OrderPanelController } from "./order_panel.js";
+import { PositionsController } from "./positions.js";
+import { MarketWebSocket } from "./ws.js";
+
+class TerminalApp {
+  constructor() {
+    this.chart = new ChartController();
+    this.journal = new JournalController();
+    this.positions = new PositionsController({
+      onChanged: () => {
+        this.refreshPortfolio();
+        this.journal.refresh();
+      },
+    });
+    this.orderPanel = new OrderPanelController({
+      onOrderPlaced: () => {
+        this.positions.refresh();
+        this.refreshPortfolio();
+        this.journal.refresh();
+      },
+    });
+    this.optionChain = new OptionChainController({
+      onSelectOrder: (contract) => this.orderPanel.selectContract(contract),
+      onSelectChart: (symbol) => {
+        this.switchMainTab("terminal");
+        this.chart.loadSymbol(symbol);
+      },
+    });
+    this.ws = new MarketWebSocket(
+      (snap) => this.onMarketSnapshot(snap),
+      (connected) => this.onWsStatus(connected)
+    );
+  }
+
+  async init() {
+    try {
+      await apiFetch("/api/auth/me");
+    } catch {
+      return;
+    }
+
+    this._bindTabs();
+    this._bindHeaderActions();
+    this._bindKeyboardShortcuts();
+    this.chart.init();
+
+    window.addEventListener("message", async (evt) => {
+      if (evt.data?.type === "fyers_connected") {
+        showToast("Fyers API Connected! Streaming live NIFTY data...", "success");
+        const snap = await apiFetch("/api/market/snapshot");
+        this.onMarketSnapshot(snap);
+        this.chart.loadSymbol(this.chart.activeSymbol);
+      }
+    });
+
+    await Promise.all([
+      this.refreshPortfolio(),
+      this.positions.refresh(),
+      this.journal.refresh(),
+    ]);
+
+    try {
+      const snap = await apiFetch("/api/market/snapshot");
+      this.onMarketSnapshot(snap);
+    } catch {
+      // Snapshot will arrive via WS
+    }
+
+    this.ws.connect();
+    setInterval(() => this.refreshPortfolio(), 3000);
+  }
+
+  _bindTabs() {
+    document.getElementById("nav-terminal")?.addEventListener("click", () => this.switchMainTab("terminal"));
+    document.getElementById("nav-chain")?.addEventListener("click", () => this.switchMainTab("chain"));
+    document.getElementById("nav-journal")?.addEventListener("click", () => {
+      this.switchMainTab("journal");
+      this.journal.refresh();
+    });
+    document.getElementById("nav-storage")?.addEventListener("click", () => {
+      this.switchMainTab("storage");
+      this.refreshStorage();
+    });
+
+    const posTab = document.getElementById("pos-tab-active");
+    const ordTab = document.getElementById("pos-tab-orders");
+    const posPanel = document.getElementById("panel-positions");
+    const ordPanel = document.getElementById("panel-orders");
+
+    posTab?.addEventListener("click", () => {
+      posTab.className = "px-2.5 py-1 rounded text-xs font-semibold bg-blue-600 text-white";
+      ordTab.className = "px-2.5 py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#1b253a]";
+      posPanel.classList.remove("hidden");
+      ordPanel.classList.add("hidden");
+    });
+
+    ordTab?.addEventListener("click", () => {
+      ordTab.className = "px-2.5 py-1 rounded text-xs font-semibold bg-blue-600 text-white";
+      posTab.className = "px-2.5 py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#1b253a]";
+      ordPanel.classList.remove("hidden");
+      posPanel.classList.add("hidden");
+    });
+  }
+
+  switchMainTab(tab) {
+    const views = {
+      terminal: document.getElementById("view-terminal"),
+      chain: document.getElementById("view-chain"),
+      journal: document.getElementById("view-journal"),
+      storage: document.getElementById("view-storage"),
+    };
+    const navs = {
+      terminal: document.getElementById("nav-terminal"),
+      chain: document.getElementById("nav-chain"),
+      journal: document.getElementById("nav-journal"),
+      storage: document.getElementById("nav-storage"),
+    };
+    for (const k of Object.keys(views)) {
+      views[k]?.classList.toggle("hidden", k !== tab);
+      navs[k]?.classList.toggle("active", k === tab);
+    }
+    if (tab === "terminal") {
+      requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());
+    }
+  }
+
+  async refreshStorage() {
+    try {
+      const s = await apiFetch("/api/trading/storage-info");
+      document.getElementById("st-db-path").textContent = s.db_path;
+      document.getElementById("st-db-size").textContent = `${s.size_kb} KB`;
+      document.getElementById("st-orders").textContent = String(s.orders_count);
+      document.getElementById("st-trades").textContent = String(s.closed_trades_count);
+    } catch {
+      // Ignore
+    }
+  }
+
+  async _connectFyers() {
+    try {
+      const status = await apiFetch("/api/market/fyers/status");
+      if (status.connected) {
+        showToast("Fyers API v3 is connected for today", "success");
+        return;
+      }
+      if (status.configured) {
+        const data = await apiFetch("/api/market/fyers/login-url");
+        window.open(data.url, "_blank", "width=520,height=680");
+        return;
+      }
+      // Not configured yet: open GUI setup modal
+      document.getElementById("fyers-redirect-uri").value =
+        status.redirect_uri || `${window.location.origin}/api/market/fyers/callback`;
+      document.getElementById("modal-fyers").classList.remove("hidden");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  _bindHeaderActions() {
+    document.getElementById("btn-fyers-pill")?.addEventListener("click", () => this._connectFyers());
+    document.getElementById("btn-connect-fyers-main")?.addEventListener("click", () => this._connectFyers());
+
+    document.getElementById("close-fyers-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-fyers").classList.add("hidden");
+    });
+
+    document.getElementById("fyers-config-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await apiFetch("/api/market/fyers/config", {
+          method: "POST",
+          body: JSON.stringify({
+            app_id: document.getElementById("fyers-app-id").value.trim(),
+            secret_id: document.getElementById("fyers-secret-id").value.trim(),
+            redirect_uri: document.getElementById("fyers-redirect-uri").value.trim(),
+          }),
+        });
+        document.getElementById("modal-fyers").classList.add("hidden");
+        showToast("Fyers credentials saved! Opening Fyers login...", "success");
+        if (res.url) {
+          window.open(res.url, "_blank", "width=520,height=680");
+        }
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("expiry-select")?.addEventListener("change", async (e) => {
+      try {
+        await apiFetch("/api/market/expiry", {
+          method: "POST",
+          body: JSON.stringify({ expiry: e.target.value }),
+        });
+        showToast(`Switched expiry`, "info");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btn-exit-all")?.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/trading/exit-all", { method: "POST" });
+        showToast(
+          `Exit All: ${res.closed_positions} closed, ${res.cancelled_orders} cancelled`,
+          "info"
+        );
+        await Promise.all([
+          this.positions.refresh(),
+          this.refreshPortfolio(),
+          this.journal.refresh(),
+        ]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btn-reset-acct")?.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/trading/reset-account", { method: "POST" });
+        showToast("Paper account reset to ₹10,00,000", "success");
+        await Promise.all([
+          this.positions.refresh(),
+          this.refreshPortfolio(),
+          this.journal.refresh(),
+        ]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btn-logout")?.addEventListener("click", async () => {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
+    });
+
+    document.getElementById("btn-risk")?.addEventListener("click", async () => {
+      const p = await apiFetch("/api/trading/portfolio");
+      const r = p.risk || {};
+      document.getElementById("risk-max-loss").value = r.daily_max_loss ?? 25000;
+      document.getElementById("risk-max-lots").value = r.max_open_lots ?? 50;
+      document.getElementById("risk-auto-exit").checked = Boolean(r.auto_exit_on_max_loss);
+      document.getElementById("risk-reset-kill").checked = false;
+      document.getElementById("modal-risk").classList.remove("hidden");
+    });
+
+    document.getElementById("close-risk-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-risk").classList.add("hidden");
+    });
+
+    document.getElementById("risk-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await apiFetch("/api/trading/risk", {
+          method: "PUT",
+          body: JSON.stringify({
+            daily_max_loss: Number(document.getElementById("risk-max-loss").value),
+            max_open_lots: Number(document.getElementById("risk-max-lots").value),
+            auto_exit_on_max_loss: document.getElementById("risk-auto-exit").checked,
+            reset_kill_switch: document.getElementById("risk-reset-kill").checked,
+          }),
+        });
+        document.getElementById("modal-risk").classList.add("hidden");
+        showToast("Risk settings saved", "success");
+        await this.refreshPortfolio();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  }
+
+  _bindKeyboardShortcuts() {
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.getElementById("modal-fyers")?.classList.add("hidden");
+        document.getElementById("modal-risk")?.classList.add("hidden");
+        document.getElementById("modal-sl")?.classList.add("hidden");
+        return;
+      }
+      const tag = (e.target?.tagName || "").toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "b" || e.key === "B") this.orderPanel.setSide("BUY");
+      if (e.key === "s" || e.key === "S") this.orderPanel.setSide("SELL");
+    });
+  }
+
+  onWsStatus(connected) {
+    const dot = document.getElementById("ws-status-dot");
+    if (!dot) return;
+    if (!connected) {
+      dot.className = "w-2 h-2 rounded-full bg-red-500 animate-pulse";
+    }
+  }
+
+  onMarketSnapshot(snap) {
+    if (!snap) return;
+
+    const pill = document.getElementById("btn-fyers-pill");
+    const dot = document.getElementById("ws-status-dot");
+    const badge = document.getElementById("feed-badge");
+    const banner = document.getElementById("fyers-connect-banner");
+    const bannerMsg = document.getElementById("fyers-banner-msg");
+
+    if (snap.connected) {
+      pill.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+      dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+      badge.textContent = "FYERS LIVE";
+      banner?.classList.add("hidden");
+    } else {
+      pill.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition";
+      dot.className = "w-2 h-2 rounded-full bg-amber-400";
+      badge.textContent = snap.configured ? "CONNECT FYERS" : "SETUP FYERS .ENV";
+      banner?.classList.remove("hidden");
+      if (bannerMsg && snap.error) {
+        bannerMsg.textContent = `${snap.error}. Real-time NIFTY Spot, Option Chain & Charts stream directly from Fyers API v3 (no mock data).`;
+      }
+    }
+
+    if (snap.spot) {
+      const spotEl = document.getElementById("hdr-spot");
+      const chgEl = document.getElementById("hdr-spot-chg");
+      spotEl.textContent = Number(snap.spot.ltp).toFixed(2);
+      const chg = Number(snap.spot.change || 0);
+      const pct = Number(snap.spot.change_pct || 0);
+      chgEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${pct.toFixed(2)}%)`;
+      chgEl.className = `text-[11px] font-semibold ${chg >= 0 ? "text-up" : "text-down"}`;
+    }
+    if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
+    if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
+
+    const totalOi = (snap.total_ce_oi || 0) + (snap.total_pe_oi || 0);
+    if (totalOi > 0) {
+      const cePct = Math.round((snap.total_ce_oi / totalOi) * 100);
+      document.getElementById("oi-bar-ce-pct").style.width = `${cePct}%`;
+      document.getElementById("oi-bar-pe-pct").style.width = `${100 - cePct}%`;
+    }
+
+    const expSel = document.getElementById("expiry-select");
+    if (expSel && Array.isArray(snap.expiries) && snap.expiries.length > 0 && expSel.options.length === 0) {
+      expSel.innerHTML = snap.expiries
+        .map((ex) => `<option value="${ex.expiry}" ${ex.expiry === snap.expiry_ts ? "selected" : ""}>${ex.date}</option>`)
+        .join("");
+    }
+
+    this.optionChain.render(snap);
+    this.orderPanel.onSnapshot(snap);
+    this.positions.onSnapshot(snap);
+    this.chart.onSnapshot(snap);
+  }
+
+  async refreshPortfolio() {
+    try {
+      const p = await apiFetch("/api/trading/portfolio");
+      document.getElementById("hdr-avail-margin").textContent = fmtINR(p.available_margin);
+      document.getElementById("hdr-blocked-margin").textContent = fmtINR(p.blocked_margin);
+      document.getElementById("hdr-charges").textContent = fmtINR(p.total_charges);
+      const pnlEl = document.getElementById("hdr-day-pnl");
+      pnlEl.textContent = fmtINR(p.net_day_pnl);
+      pnlEl.className = `text-xs font-bold mt-0.5 block ${p.net_day_pnl >= 0 ? "text-up" : "text-down"}`;
+
+      const ksBadge = document.getElementById("kill-switch-badge");
+      if (ksBadge) {
+        ksBadge.classList.toggle("hidden", !p.risk?.kill_switch_triggered);
+      }
+    } catch {
+      // Handled by apiFetch
+    }
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const app = new TerminalApp();
+  app.init();
+});

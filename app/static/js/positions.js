@@ -1,0 +1,209 @@
+import { apiFetch, fmtINR, showToast } from "./api.js";
+
+export class PositionsController {
+  constructor({ onChanged }) {
+    this.onChanged = onChanged;
+    this.positions = [];
+    this.orders = [];
+    this.posTbody = document.getElementById("positions-tbody");
+    this.ordTbody = document.getElementById("orders-tbody");
+    this.posCount = document.getElementById("pos-count");
+    this.ordCount = document.getElementById("ord-count");
+    this.totalMtmEl = document.getElementById("pos-total-mtm");
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    this.posTbody?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-pos-action]");
+      if (!btn) return;
+      const id = Number(btn.dataset.id);
+      const action = btn.dataset.posAction;
+      if (action === "EXIT") {
+        await this.exitPosition(id);
+      } else if (action === "MODIFY") {
+        this.openSlModal(id);
+      }
+    });
+
+    this.ordTbody?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-ord-cancel]");
+      if (!btn) return;
+      const id = Number(btn.dataset.ordCancel);
+      await this.cancelOrder(id);
+    });
+
+    document.getElementById("close-sl-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-sl").classList.add("hidden");
+    });
+
+    document.getElementById("sl-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = Number(document.getElementById("sl-pos-id").value);
+      const slVal = Number(document.getElementById("sl-price-input").value);
+      const tgtVal = Number(document.getElementById("tgt-price-input").value);
+      const tslVal = Number(document.getElementById("tsl-offset-input").value);
+      try {
+        await apiFetch(`/api/trading/positions/${id}/sl-target`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            sl_price: slVal > 0 ? slVal : null,
+            target_price: tgtVal > 0 ? tgtVal : null,
+            tsl_offset: tslVal > 0 ? tslVal : null,
+          }),
+        });
+        document.getElementById("modal-sl").classList.add("hidden");
+        showToast("Position SL/Target updated", "success");
+        await this.refresh();
+        this.onChanged?.();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  }
+
+  openSlModal(posId) {
+    const pos = this.positions.find((p) => p.id === posId);
+    if (!pos) return;
+    document.getElementById("sl-pos-id").value = String(pos.id);
+    document.getElementById("sl-price-input").value = pos.sl_price ?? "";
+    document.getElementById("tgt-price-input").value = pos.target_price ?? "";
+    document.getElementById("tsl-offset-input").value = pos.tsl_offset ?? "";
+    document.getElementById("modal-sl").classList.remove("hidden");
+  }
+
+  async refresh() {
+    try {
+      const [positions, orders] = await Promise.all([
+        apiFetch("/api/trading/positions"),
+        apiFetch("/api/trading/orders"),
+      ]);
+      this.positions = positions || [];
+      this.orders = orders || [];
+      this.renderPositions();
+      this.renderOrders();
+    } catch {
+      // Handled by apiFetch
+    }
+  }
+
+  onSnapshot(snap) {
+    if (!snap || !Array.isArray(snap.chain) || this.positions.length === 0) return;
+    const priceMap = new Map();
+    for (const row of snap.chain) {
+      if (row.CE) priceMap.set(row.CE.symbol, row.CE.ltp);
+      if (row.PE) priceMap.set(row.PE.symbol, row.PE.ltp);
+    }
+    let changed = false;
+    for (const p of this.positions) {
+      const ltp = priceMap.get(p.symbol);
+      if (ltp != null && ltp > 0) {
+        p.ltp = ltp;
+        p.unrealized_pnl =
+          p.side === "BUY" ? (ltp - p.avg_price) * p.qty : (p.avg_price - ltp) * p.qty;
+        changed = true;
+      }
+    }
+    if (changed) this.renderPositions();
+  }
+
+  renderPositions() {
+    if (!this.posTbody) return;
+    this.posCount.textContent = String(this.positions.length);
+    let totalMtm = 0;
+
+    if (this.positions.length === 0) {
+      this.posTbody.innerHTML = '<tr><td colspan="7" class="text-center py-6 text-slate-500">No active positions</td></tr>';
+      this.totalMtmEl.textContent = "MTM: ₹0.00";
+      this.totalMtmEl.className = "text-xs font-bold tabular-nums text-slate-300";
+      return;
+    }
+
+    this.posTbody.innerHTML = this.positions
+      .map((p) => {
+        totalMtm += Number(p.unrealized_pnl || 0);
+        const mtmCls = p.unrealized_pnl >= 0 ? "text-up" : "text-down";
+        const sideCls = p.side === "BUY" ? "text-emerald-400" : "text-red-400";
+        const slTxt = p.sl_price ? p.sl_price.toFixed(2) : "-";
+        const tgtTxt = p.target_price ? p.target_price.toFixed(2) : "-";
+        return `
+          <tr class="oc-row">
+            <td>
+              <span class="font-semibold text-white">${p.strike} ${p.option_type}</span>
+              <span class="text-[10px] ${sideCls} font-bold ml-1">${p.side}</span>
+            </td>
+            <td>${p.qty} <span class="text-[10px] text-slate-400">(${p.lots}L)</span></td>
+            <td>${p.avg_price.toFixed(2)}</td>
+            <td class="font-semibold text-white">${p.ltp.toFixed(2)}</td>
+            <td class="text-[11px] text-slate-300">${slTxt} / ${tgtTxt}</td>
+            <td class="font-bold ${mtmCls}">${fmtINR(p.unrealized_pnl)}</td>
+            <td class="text-right space-x-1">
+              <button class="btn-micro bg-[#262c3d] text-slate-200" data-pos-action="MODIFY" data-id="${p.id}">SL/Tgt</button>
+              <button class="btn-micro bg-red-600/80 text-white" data-pos-action="EXIT" data-id="${p.id}">Exit</button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    this.totalMtmEl.textContent = `MTM: ${fmtINR(totalMtm)}`;
+    this.totalMtmEl.className = `text-xs font-bold tabular-nums ${totalMtm >= 0 ? "text-up" : "text-down"}`;
+  }
+
+  renderOrders() {
+    if (!this.ordTbody) return;
+    const openOrders = this.orders.filter((o) => o.status === "OPEN");
+    this.ordCount.textContent = String(openOrders.length);
+    if (this.orders.length === 0) {
+      this.ordTbody.innerHTML = '<tr><td colspan="6" class="text-center py-6 text-slate-500">No orders yet</td></tr>';
+      return;
+    }
+    this.ordTbody.innerHTML = this.orders
+      .slice(0, 30)
+      .map((o) => {
+        const px = o.filled_price ?? o.trigger_price ?? o.price;
+        const stCls =
+          o.status === "FILLED"
+            ? "text-emerald-400"
+            : o.status === "OPEN"
+            ? "text-amber-400"
+            : "text-red-400";
+        return `
+          <tr class="oc-row">
+            <td><span class="font-semibold text-white">${o.strike} ${o.option_type}</span> <span class="text-[10px] text-slate-400">${o.side}</span></td>
+            <td>${o.order_type}</td>
+            <td>${o.qty}</td>
+            <td>${Number(px || 0).toFixed(2)}</td>
+            <td class="font-semibold ${stCls}">${o.status}</td>
+            <td class="text-right">
+              ${o.status === "OPEN" ? `<button class="btn-micro bg-red-600/80 text-white" data-ord-cancel="${o.id}">Cancel</button>` : "-"}
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
+  async exitPosition(id) {
+    try {
+      await apiFetch(`/api/trading/positions/${id}/exit`, { method: "POST", body: JSON.stringify({}) });
+      showToast("Position exited", "success");
+      await this.refresh();
+      this.onChanged?.();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  async cancelOrder(id) {
+    try {
+      await apiFetch(`/api/trading/orders/${id}`, { method: "DELETE" });
+      showToast("Order cancelled", "info");
+      await this.refresh();
+      this.onChanged?.();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+}

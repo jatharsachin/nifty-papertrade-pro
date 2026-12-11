@@ -235,6 +235,12 @@ export class ChartController {
   _bindToolbar() {
     document.getElementById("btn-chart-spot")?.addEventListener("click", () => {
       this.primary.loadSymbol(SPOT_SYMBOL, this.resolution);
+      const sel = document.getElementById("chart-symbol-select");
+      if (sel) sel.value = SPOT_SYMBOL;
+    });
+
+    document.getElementById("chart-symbol-select")?.addEventListener("change", (e) => {
+      this.loadSymbol(e.target.value);
     });
 
     document.getElementById("tf-group")?.addEventListener("click", (e) => {
@@ -332,6 +338,8 @@ export class ChartController {
   }
 
   loadSymbol(symbol) {
+    const sel = document.getElementById("chart-symbol-select");
+    if (sel) sel.value = symbol;
     if (this.isDual && symbol !== SPOT_SYMBOL) {
       this.secondary.loadSymbol(symbol, this.resolution);
     } else {
@@ -340,6 +348,17 @@ export class ChartController {
   }
 
   onSnapshot(snap) {
+    const sel = document.getElementById("chart-symbol-select");
+    if (sel && snap?.connected && Array.isArray(snap.chain) && sel.options.length <= 1) {
+      const opts = [`<option value="${SPOT_SYMBOL}">NIFTY 50 Spot</option>`];
+      for (const r of snap.chain) {
+        if (r.CE?.symbol) opts.push(`<option value="${r.CE.symbol}">${r.strike} CE</option>`);
+        if (r.PE?.symbol) opts.push(`<option value="${r.PE.symbol}">${r.strike} PE</option>`);
+      }
+      sel.innerHTML = opts.join("");
+      sel.value = this.isDual ? this.secondary.activeSymbol : this.primary.activeSymbol;
+    }
+
     this.primary.onSnapshot(snap);
     if (this.isDual) {
       if (this.secondary.activeSymbol === SPOT_SYMBOL && Array.isArray(snap.chain)) {

@@ -159,7 +159,7 @@ export class OptionChainController {
                   <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">B</button>
                     <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="CE" data-symbol="${ce.symbol}" data-expiry="${ce.expiry}" data-ltp="${ce.ltp}">S</button>
-                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0 !px-1.5" data-action="CHART" data-symbol="${ce.symbol}">C</button>
+                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0.5 !px-1.5 flex items-center justify-center" data-action="CHART" data-symbol="${ce.symbol}" title="Open CE Chart"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
                   </div>
                   <span class="font-semibold text-white min-w-[54px] text-right" data-f="ce-ltp">${Number(ce.ltp || 0).toFixed(2)}</span>
                 </div>
@@ -171,7 +171,7 @@ export class OptionChainController {
                   <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button class="btn-micro bg-emerald-600 text-white !py-0 !px-1.5" data-action="BUY" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">B</button>
                     <button class="btn-micro bg-rose-600 text-white !py-0 !px-1.5" data-action="SELL" data-strike="${row.strike}" data-type="PE" data-symbol="${pe.symbol}" data-expiry="${pe.expiry}" data-ltp="${pe.ltp}">S</button>
-                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0 !px-1.5" data-action="CHART" data-symbol="${pe.symbol}">C</button>
+                    <button class="btn-micro bg-slate-700 text-slate-200 !py-0.5 !px-1.5 flex items-center justify-center" data-action="CHART" data-symbol="${pe.symbol}" title="Open PE Chart"><svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 17l6-6 4 4 8-8"/></svg></button>
                   </div>
                 </div>
               </td>

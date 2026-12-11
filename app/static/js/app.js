@@ -18,6 +18,7 @@ class TerminalApp {
     });
     this.orderPanel = new OrderPanelController({
       onOrderPlaced: () => {
+        document.getElementById("modal-order")?.classList.add("hidden");
         this.positions.refresh();
         this.refreshPortfolio();
         this.journal.refresh();
@@ -26,7 +27,7 @@ class TerminalApp {
     this.optionChain = new OptionChainController({
       onSelectOrder: (contract) => {
         this.orderPanel.selectContract(contract);
-        this.switchMainTab("terminal");
+        document.getElementById("modal-order")?.classList.remove("hidden");
       },
       onSelectChart: (symbol) => {
         this.switchMainTab("terminal");
@@ -165,6 +166,12 @@ class TerminalApp {
   }
 
   _bindHeaderActions() {
+    document.getElementById("btn-open-order")?.addEventListener("click", () => {
+      document.getElementById("modal-order")?.classList.remove("hidden");
+    });
+    document.getElementById("close-order-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-order")?.classList.add("hidden");
+    });
     document.getElementById("btn-fyers-pill")?.addEventListener("click", () => this._connectFyers());
     document.getElementById("btn-connect-fyers-main")?.addEventListener("click", () => this._connectFyers());
 
@@ -279,6 +286,7 @@ class TerminalApp {
   _bindKeyboardShortcuts() {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        document.getElementById("modal-order")?.classList.add("hidden");
         document.getElementById("modal-fyers")?.classList.add("hidden");
         document.getElementById("modal-risk")?.classList.add("hidden");
         document.getElementById("modal-sl")?.classList.add("hidden");

@@ -23,6 +23,9 @@ settings = get_settings()
 class OrderEngine:
     def __init__(self) -> None:
         self._user_locks: dict[int, asyncio.Lock] = {}
+        self._tick_busy: bool = False
+        self._pending_prices: dict[str, float] = {}
+        self._last_mtm_persist_ts: float = 0.0
 
     def get_user_lock(self, user_id: int) -> asyncio.Lock:
         if user_id not in self._user_locks:
@@ -368,21 +371,31 @@ class OrderEngine:
         order.updated_at = now
 
     async def on_ticks(self, ticks: dict[str, dict[str, Any]]) -> None:
-        """Called on every market tick batch to evaluate OPEN orders, position SL/Target/TSL, and Max Loss."""
+        """Called on market ticks; coalesces rapid bursts so manual Exit/Order requests never queue behind ticks."""
         if not ticks:
             return
 
-        price_lookup: dict[str, float] = {}
         for sym, t in ticks.items():
             ltp = t.get("ltp")
             if is_valid_price(ltp):
-                price_lookup[sym] = float(ltp)
+                self._pending_prices[sym] = float(ltp)
 
-        if not price_lookup:
+        if self._tick_busy or not self._pending_prices:
             return
 
+        self._tick_busy = True
+        try:
+            while self._pending_prices:
+                price_lookup = self._pending_prices
+                self._pending_prices = {}
+                await self._process_price_batch(price_lookup)
+        finally:
+            self._tick_busy = False
+
+    async def _process_price_batch(self, price_lookup: dict[str, float]) -> None:
+        import time
+
         async with AsyncSessionLocal() as db:
-            # Find users with open orders or open positions
             open_orders_res = await db.execute(select(Order).where(Order.status == "OPEN"))
             open_orders = list(open_orders_res.scalars().all())
 
@@ -393,8 +406,26 @@ class OrderEngine:
             if not user_ids:
                 return
 
+            now_ts = time.monotonic()
+            should_persist_mtm = (now_ts - self._last_mtm_persist_ts) >= 1.0
+            if should_persist_mtm:
+                self._last_mtm_persist_ts = now_ts
+
             for uid in user_ids:
+                u_orders = [o for o in open_orders if o.user_id == uid]
+                u_pos_snapshot = [p for p in open_positions if p.user_id == uid]
+                has_triggers = bool(u_orders) or any(
+                    p.sl_price is not None or p.target_price is not None or p.tsl_offset is not None
+                    for p in u_pos_snapshot
+                )
+                if not has_triggers and not should_persist_mtm:
+                    continue
+
                 lock = self.get_user_lock(uid)
+                if lock.locked():
+                    # Never block manual Exit/Order if user lock is currently held by REST handler
+                    continue
+
                 async with lock:
                     user_res = await db.execute(select(User).where(User.id == uid))
                     user = user_res.scalar_one_or_none()
@@ -402,7 +433,6 @@ class OrderEngine:
                         continue
 
                     # 1. Evaluate OPEN orders (LIMIT / SL / TSL)
-                    u_orders = [o for o in open_orders if o.user_id == uid]
                     for order in u_orders:
                         ltp = price_lookup.get(order.symbol)
                         if not is_valid_price(ltp):
@@ -428,14 +458,12 @@ class OrderEngine:
                         ):
                             peak = order.trail_peak_price or cur
                             if order.side == "SELL":
-                                # Trailing stop to exit a long: trail upward as price rises
                                 if cur > peak:
                                     order.trail_peak_price = cur
                                     order.trigger_price = round_to_tick(max(0.05, cur - order.trail_offset))
                                 if cur <= order.trigger_price:
                                     await self._execute_fill(db, user, order, cur, exit_reason="TSL_HIT")
                             else:
-                                # Trailing stop to cover a short: trail downward as price drops
                                 if cur < peak:
                                     order.trail_peak_price = cur
                                     order.trigger_price = round_to_tick(cur + order.trail_offset)
@@ -456,7 +484,6 @@ class OrderEngine:
                         else:
                             pos.last_price = round_to_tick(ltp)
 
-                        # Update TSL if configured on position
                         if pos.tsl_offset and pos.tsl_offset > 0:
                             peak = pos.tsl_peak_price or pos.avg_price
                             if pos.side == "BUY":
@@ -472,7 +499,6 @@ class OrderEngine:
                                     if pos.sl_price is None or new_sl < pos.sl_price:
                                         pos.sl_price = new_sl
 
-                        # Check SL / Target hit
                         exit_reason: Optional[str] = None
                         if pos.side == "BUY":
                             if pos.sl_price is not None and pos.last_price <= pos.sl_price:

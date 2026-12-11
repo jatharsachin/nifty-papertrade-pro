@@ -186,12 +186,22 @@ export class PositionsController {
   }
 
   async exitPosition(id) {
+    const btn = this.posTbody?.querySelector(`button[data-pos-action="EXIT"][data-id="${id}"]`);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "...";
+    }
     try {
       await apiFetch(`/api/trading/positions/${id}/exit`, { method: "POST", body: JSON.stringify({}) });
+      this.positions = this.positions.filter((p) => p.id !== id);
+      this.renderPositions();
       showToast("Position exited", "success");
-      await this.refresh();
-      this.onChanged?.();
+      await Promise.all([this.refresh(), Promise.resolve(this.onChanged?.())]);
     } catch (err) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Exit";
+      }
       showToast(err.message, "error");
     }
   }

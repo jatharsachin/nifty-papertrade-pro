@@ -417,8 +417,10 @@ class TerminalApp {
     const totalOi = (snap.total_ce_oi || 0) + (snap.total_pe_oi || 0);
     if (totalOi > 0) {
       const cePct = Math.round((snap.total_ce_oi / totalOi) * 100);
-      document.getElementById("oi-bar-ce-pct").style.width = `${cePct}%`;
-      document.getElementById("oi-bar-pe-pct").style.width = `${100 - cePct}%`;
+      const ceBar = document.getElementById("oi-bar-ce-pct");
+      const peBar = document.getElementById("oi-bar-pe-pct");
+      if (ceBar) ceBar.style.width = `${cePct}%`;
+      if (peBar) peBar.style.width = `${100 - cePct}%`;
     }
 
     const expSel = document.getElementById("expiry-select");

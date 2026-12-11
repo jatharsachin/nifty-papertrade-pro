@@ -20,6 +20,7 @@ from app.market.greeks import (
     is_valid_price,
     round_to_tick,
 )
+from app.market.symbol_master import symbol_master
 
 settings = get_settings()
 
@@ -34,6 +35,7 @@ class MarketFeedManager:
     def __init__(self) -> None:
         self.mode: str = "fyers"
         self.access_token: Optional[str] = None
+        self.active_underlying: str = NIFTY_SPOT_SYMBOL
         self.latest_ticks: dict[str, dict[str, Any]] = {}
         self.latest_snapshot: dict[str, Any] = self._disconnected_snapshot()
         self.last_tick_ts: float = 0.0
@@ -87,6 +89,7 @@ class MarketFeedManager:
             return
         self._running = True
         self._loop = asyncio.get_running_loop()
+        await symbol_master.ensure_loaded()
 
         # Check if any user already has a valid Fyers token for today
         async with AsyncSessionLocal() as db:
@@ -181,9 +184,11 @@ class MarketFeedManager:
     async def _refresh_option_chain(self) -> None:
         if not self.access_token:
             return
+        query_sym = symbol_master.resolve_optionchain_symbol(self.active_underlying)
         resp = await asyncio.to_thread(
             fyers_service.fetch_option_chain_sync,
             self.access_token,
+            query_sym,
             15,
             self.selected_expiry_ts,
         )
@@ -216,12 +221,12 @@ class MarketFeedManager:
         spot_chg_pct = 0.0
 
         strikes_map: dict[int, dict[str, Any]] = {}
-        new_symbols: set[str] = {NIFTY_SPOT_SYMBOL}
+        new_symbols: set[str] = {query_sym}
 
         for item in raw_chain:
             sym = item.get("symbol", "")
             opt_type = item.get("option_type", "")
-            if sym == NIFTY_SPOT_SYMBOL or opt_type == "":
+            if sym == query_sym or sym == self.active_underlying or opt_type == "":
                 ltp_val = item.get("ltp")
                 if is_valid_price(ltp_val):
                     spot_ltp = float(ltp_val)
@@ -257,11 +262,14 @@ class MarketFeedManager:
                 "volume": vol,
             }
 
-        if spot_ltp <= 0 and self.latest_ticks.get(NIFTY_SPOT_SYMBOL):
-            spot_ltp = float(self.latest_ticks[NIFTY_SPOT_SYMBOL].get("ltp") or 0.0)
+        if spot_ltp <= 0 and self.latest_ticks.get(query_sym):
+            spot_ltp = float(self.latest_ticks[query_sym].get("ltp") or 0.0)
 
-        atm = get_atm_strike(spot_ltp) if spot_ltp > 0 else 0
+        strike_vals = sorted(strikes_map.keys())
+        step = (strike_vals[1] - strike_vals[0]) if len(strike_vals) >= 2 else settings.NIFTY_STRIKE_STEP
+        atm = get_atm_strike(spot_ltp, step=step) if spot_ltp > 0 else 0
         t_years = self._estimate_t_years(active_expiry_date)
+        lot_size = symbol_master.get_lot_size(self.active_underlying)
 
         total_ce_oi = 0
         total_pe_oi = 0
@@ -270,14 +278,15 @@ class MarketFeedManager:
 
         if is_valid_price(spot_ltp):
             spot_tick = {
-                "symbol": NIFTY_SPOT_SYMBOL,
+                "symbol": query_sym,
                 "ltp": round_to_tick(spot_ltp),
                 "prev_close": spot_prev_close,
                 "change": round(spot_chg, 2),
                 "change_pct": round(spot_chg_pct, 2),
             }
-            self.latest_ticks[NIFTY_SPOT_SYMBOL] = spot_tick
-            valid_ticks[NIFTY_SPOT_SYMBOL] = spot_tick
+            self.latest_ticks[query_sym] = spot_tick
+            self.latest_ticks[self.active_underlying] = spot_tick
+            valid_ticks[query_sym] = spot_tick
         else:
             spot_tick = None
 
@@ -317,7 +326,9 @@ class MarketFeedManager:
             "connected": True,
             "stale": False,
             "error": None,
-            "lot_size": settings.NIFTY_LOT_SIZE,
+            "underlying": self.active_underlying,
+            "query_symbol": query_sym,
+            "lot_size": lot_size,
             "expiry": active_expiry_date,
             "expiry_ts": self.selected_expiry_ts,
             "expiries": self.expiries,
@@ -369,7 +380,7 @@ class MarketFeedManager:
         self.last_tick_ts = time.time()
 
         # Update snapshot in-place for instant UI streaming
-        if sym == NIFTY_SPOT_SYMBOL and self.latest_snapshot.get("spot"):
+        if sym in (NIFTY_SPOT_SYMBOL, self.active_underlying, symbol_master.resolve_optionchain_symbol(self.active_underlying)) and self.latest_snapshot.get("spot"):
             self.latest_snapshot["spot"]["ltp"] = ltp_val
             if "change" in existing:
                 self.latest_snapshot["spot"]["change"] = existing["change"]
@@ -436,6 +447,19 @@ class MarketFeedManager:
             await self._refresh_option_chain()
         return self.selected_expiry_ts
 
+    async def set_underlying(self, underlying: str) -> dict[str, Any]:
+        self.active_underlying = underlying
+        self.selected_expiry_ts = ""
+        self.expiries = []
+        if self.access_token:
+            await self._refresh_option_chain()
+            self._start_fyers_socket()
+        return {
+            "underlying": self.active_underlying,
+            "query_symbol": symbol_master.resolve_optionchain_symbol(self.active_underlying),
+            "lot_size": symbol_master.get_lot_size(self.active_underlying),
+        }
+
 
 market_manager = MarketFeedManager()
 
@@ -444,6 +468,28 @@ router = APIRouter(prefix="/api/market", tags=["market"])
 
 class ExpiryRequest(BaseModel):
     expiry: str
+
+
+class UnderlyingRequest(BaseModel):
+    underlying: str
+
+
+@router.get("/instruments")
+async def list_instruments(
+    q: str = Query(default=""),
+    segment: str = Query(default="ALL"),
+    current_user: User = Depends(get_current_user),
+):
+    await symbol_master.ensure_loaded()
+    return {"items": symbol_master.search(q, segment=segment, limit=60)}
+
+
+@router.post("/underlying")
+async def change_underlying(
+    body: UnderlyingRequest,
+    current_user: User = Depends(get_current_user),
+):
+    return await market_manager.set_underlying(body.underlying.strip())
 
 
 class FyersConfigRequest(BaseModel):

@@ -149,10 +149,10 @@ export class ChartInstance {
     } catch {}
   }
 
-  onSnapshot(snap) {
+  onSnapshot(snap, spotSym = SPOT_SYMBOL) {
     if (!this.series || !snap) return;
     let ltp = null;
-    if (this.activeSymbol === SPOT_SYMBOL && snap.spot) {
+    if ((this.activeSymbol === SPOT_SYMBOL || this.activeSymbol === spotSym) && snap.spot) {
       ltp = snap.spot.ltp;
     } else if (Array.isArray(snap.chain)) {
       for (const row of snap.chain) {
@@ -369,9 +369,10 @@ export class ChartController {
   }
 
   onSnapshot(snap) {
+    const spotSym = snap?.query_symbol || SPOT_SYMBOL;
     const sel = document.getElementById("chart-symbol-select");
     if (sel && snap?.connected && Array.isArray(snap.chain) && sel.options.length <= 1) {
-      const opts = [`<option value="${SPOT_SYMBOL}">NIFTY 50 Spot</option>`];
+      const opts = [`<option value="${spotSym}">${snap.underlying || "Spot"}</option>`];
       for (const r of snap.chain) {
         if (r.CE?.symbol) opts.push(`<option value="${r.CE.symbol}">${r.strike} CE</option>`);
         if (r.PE?.symbol) opts.push(`<option value="${r.PE.symbol}">${r.strike} PE</option>`);
@@ -380,7 +381,7 @@ export class ChartController {
       sel.value = this.isDual ? this.secondary.activeSymbol : this.primary.activeSymbol;
     }
 
-    this.primary.onSnapshot(snap);
+    this.primary.onSnapshot(snap, spotSym);
     if (this.isDual) {
       if (this.secondary.activeSymbol === SPOT_SYMBOL && Array.isArray(snap.chain)) {
         const atm = snap.chain.find((r) => r.is_atm);

@@ -48,8 +48,11 @@
 
     <!-- KPI METRIC CARDS STRIP -->
     <section class="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3.5 tabular-nums">
-      <div class="pro-card p-3.5">
-        <div class="text-[11px] text-slate-400 uppercase tracking-wider">NIFTY 50 Spot</div>
+      <div class="pro-card p-3.5 cursor-pointer hover:border-blue-500/50" id="card-instrument-picker" title="Click to switch NSE Index / Stock F&O / MCX Commodity">
+        <div class="flex items-center justify-between">
+          <span id="hdr-underlying-name" class="text-[11px] text-blue-400 font-bold uppercase tracking-wider">NIFTY 50</span>
+          <span class="text-[10px] text-slate-400">Switch ▾</span>
+        </div>
         <div class="mt-1 flex items-baseline gap-2">
           <span id="hdr-spot" class="text-lg font-bold text-white">--</span>
           <span id="hdr-spot-chg" class="text-xs font-semibold">--</span>
@@ -465,6 +468,24 @@
           <button type="submit" id="btn-submit-order" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-600/20 transition">PLACE BUY ORDER</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- UNIVERSAL INSTRUMENT SEARCH MODAL (NSE INDEX / STOCK F&O / MCX COMMODITY) -->
+  <div id="modal-instruments" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="pro-card w-full max-w-lg p-5 flex flex-col max-h-[80vh]">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold text-white">Select Market Instrument (NSE F&amp;O &amp; MCX)</h3>
+        <button id="close-inst-modal" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div class="flex items-center gap-1.5 mb-3">
+        <button data-seg="ALL" class="seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white">All</button>
+        <button data-seg="NSE_INDEX" class="seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">NSE Index</button>
+        <button data-seg="NSE_STOCK" class="seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">NSE Stocks</button>
+        <button data-seg="MCX" class="seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300">MCX Commodity</button>
+      </div>
+      <input id="inst-search-input" type="text" placeholder="Search NIFTY, BANKNIFTY, RELIANCE, CRUDEOIL, GOLD, SILVER..." class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white mb-3" />
+      <div id="inst-list" class="flex-1 overflow-y-auto divide-y divide-slate-800/80"></div>
     </div>
   </div>
 

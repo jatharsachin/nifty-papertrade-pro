@@ -49,6 +49,7 @@ class TerminalApp {
 
     this._bindTabs();
     this._bindHeaderActions();
+    this._bindInstrumentPicker();
     this._bindScalper();
     this._bindKeyboardShortcuts();
     this.chart.init();
@@ -296,6 +297,80 @@ class TerminalApp {
     });
   }
 
+  _bindInstrumentPicker() {
+    let activeSeg = "ALL";
+    const modal = document.getElementById("modal-instruments");
+    const searchInput = document.getElementById("inst-search-input");
+    const listEl = document.getElementById("inst-list");
+
+    const loadList = async () => {
+      try {
+        const q = searchInput?.value || "";
+        const res = await apiFetch(`/api/market/instruments?q=${encodeURIComponent(q)}&segment=${encodeURIComponent(activeSeg)}`);
+        const items = res.items || [];
+        listEl.innerHTML = items
+          .map((it) => `
+            <button type="button" data-underlying="${it.underlying}" data-name="${it.name}" class="w-full py-2.5 px-3 flex items-center justify-between hover:bg-slate-800/70 text-left transition">
+              <div>
+                <div class="text-xs font-bold text-white">${it.name}</div>
+                <div class="text-[10px] text-slate-400 mono">${it.underlying}</div>
+              </div>
+              <div class="text-right">
+                <span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-blue-300 font-semibold">${it.segment}</span>
+                <div class="text-[10px] text-slate-400 mt-0.5">Lot: ${it.lot_size}</div>
+              </div>
+            </button>
+          `)
+          .join("");
+      } catch {}
+    };
+
+    document.getElementById("card-instrument-picker")?.addEventListener("click", () => {
+      modal?.classList.remove("hidden");
+      loadList();
+      searchInput?.focus();
+    });
+    document.getElementById("close-inst-modal")?.addEventListener("click", () => modal?.classList.add("hidden"));
+    searchInput?.addEventListener("input", () => loadList());
+
+    document.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeSeg = btn.dataset.seg;
+        document.querySelectorAll(".seg-btn").forEach((b) => {
+          b.className = b === btn
+            ? "seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white"
+            : "seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300";
+        });
+        loadList();
+      });
+    });
+
+    listEl?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-underlying]");
+      if (!btn) return;
+      const underlying = btn.dataset.underlying;
+      const name = btn.dataset.name;
+      modal?.classList.add("hidden");
+      try {
+        const res = await apiFetch("/api/market/underlying", {
+          method: "POST",
+          body: JSON.stringify({ underlying }),
+        });
+        document.getElementById("hdr-underlying-name").textContent = name;
+        document.getElementById("expiry-select").innerHTML = "";
+        document.getElementById("scalp-ce-select").innerHTML = "";
+        document.getElementById("scalp-pe-select").innerHTML = "";
+        document.getElementById("chart-symbol-select").innerHTML = `<option value="${res.query_symbol}">${name}</option>`;
+        this.scalpCeStrike = null;
+        this.scalpPeStrike = null;
+        this.chart.primary.loadSymbol(res.query_symbol, this.chart.resolution);
+        showToast(`Switched market to ${name} (Lot: ${res.lot_size})`, "success");
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  }
+
   _bindScalper() {
     const prefs = loadPrefs();
     this.scalpLots = Number(prefs.scalpLots || 1);
@@ -410,6 +485,7 @@ class TerminalApp {
   _bindKeyboardShortcuts() {
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
+        document.getElementById("modal-instruments")?.classList.add("hidden");
         document.getElementById("modal-order")?.classList.add("hidden");
         document.getElementById("modal-fyers")?.classList.add("hidden");
         document.getElementById("modal-risk")?.classList.add("hidden");

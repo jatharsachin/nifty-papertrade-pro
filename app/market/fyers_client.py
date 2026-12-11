@@ -198,11 +198,15 @@ class FyersClientService:
         return None
 
     def fetch_option_chain_sync(
-        self, access_token: str, strike_count: int = 15, timestamp: str = ""
+        self,
+        access_token: str,
+        symbol: str = NIFTY_SPOT_SYMBOL,
+        strike_count: int = 15,
+        timestamp: str = "",
     ) -> dict[str, Any]:
         fyers = self.get_model(access_token)
         payload = {
-            "symbol": NIFTY_SPOT_SYMBOL,
+            "symbol": symbol,
             "strikecount": strike_count,
             "timestamp": timestamp,
         }

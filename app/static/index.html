@@ -218,18 +218,24 @@
       </div>
     </div>
 
-    <!-- VIEW 2: SPACIOUS FULL-WIDTH OPTION CHAIN -->
+    <!-- VIEW 2: SENSIBULL-STYLE OPTION CHAIN -->
     <div id="view-chain" class="hidden pro-card overflow-hidden">
-      <div class="px-4 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-        <div class="text-sm font-bold text-white">NIFTY 50 Live Option Chain</div>
-        <div class="flex items-center gap-4 text-xs">
-          <div class="flex items-center gap-2 text-slate-400">
-            <span>CE/PE OI:</span>
-            <div class="w-28 h-2 rounded-full bg-slate-800 overflow-hidden flex">
-              <div id="oi-bar-ce-pct" class="bg-emerald-500 h-full" style="width: 50%"></div>
-              <div id="oi-bar-pe-pct" class="bg-red-500 h-full" style="width: 50%"></div>
+      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-[#0c121e]">
+        <div class="flex flex-wrap items-center gap-4">
+          <span class="text-sm font-bold text-white">NIFTY Option Chain</span>
+          <div class="flex items-center gap-3 text-xs tabular-nums">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300">Max Pain: <strong id="oc-max-pain" class="text-amber-400">--</strong></span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300">ATM IV: <strong id="oc-atm-iv" class="text-blue-400">--</strong></span>
+            <div class="flex items-center gap-2 text-slate-400">
+              <span>CE/PE OI</span>
+              <div class="w-24 h-2 rounded-full bg-slate-800 overflow-hidden flex">
+                <div id="oi-bar-ce-pct" class="bg-emerald-500 h-full" style="width: 50%"></div>
+                <div id="oi-bar-pe-pct" class="bg-red-500 h-full" style="width: 50%"></div>
+              </div>
             </div>
           </div>
+        </div>
+        <div class="flex items-center gap-3 text-xs">
           <select id="strike-range-select" class="bg-[#080c14] border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200">
             <option value="6">±6 Strikes</option>
             <option value="10" selected>±10 Strikes</option>
@@ -237,7 +243,7 @@
           </select>
           <label class="flex items-center gap-1.5 cursor-pointer text-slate-300">
             <input id="toggle-greeks" type="checkbox" checked class="accent-blue-500" />
-            <span>Greeks</span>
+            <span>Greeks (IV/Δ/Θ)</span>
           </label>
         </div>
       </div>
@@ -245,19 +251,24 @@
         <table class="w-full text-right oc-table tabular-nums border-collapse">
           <thead>
             <tr>
+              <th colspan="6" class="text-center !bg-emerald-950/40 !text-emerald-300 border-b border-emerald-500/20">CALLS (CE)</th>
+              <th class="text-center !bg-[#172033] text-white">NIFTY</th>
+              <th colspan="6" class="text-center !bg-rose-950/40 !text-rose-300 border-b border-rose-500/20">PUTS (PE)</th>
+            </tr>
+            <tr>
+              <th class="text-left">OI Chg</th>
               <th class="text-left">CE OI</th>
               <th class="greek-col">IV</th>
-              <th class="greek-col">Δ</th>
-              <th class="greek-col">Θ</th>
+              <th class="greek-col">Δ Delta</th>
+              <th class="greek-col">Θ Theta</th>
               <th>CE LTP</th>
-              <th class="text-center">Trade</th>
-              <th class="text-center bg-[#1d283f] text-white">Strike</th>
-              <th class="text-center">Trade</th>
-              <th>PE LTP</th>
-              <th class="greek-col">Θ</th>
-              <th class="greek-col">Δ</th>
+              <th class="text-center !bg-[#1d283f] text-white">Strike</th>
+              <th class="text-left">PE LTP</th>
+              <th class="greek-col">Θ Theta</th>
+              <th class="greek-col">Δ Delta</th>
               <th class="greek-col">IV</th>
               <th>PE OI</th>
+              <th>OI Chg</th>
             </tr>
           </thead>
           <tbody id="oc-tbody"></tbody>

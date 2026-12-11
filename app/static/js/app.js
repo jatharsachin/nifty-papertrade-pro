@@ -90,6 +90,10 @@ class TerminalApp {
   _bindTabs() {
     document.getElementById("nav-terminal")?.addEventListener("click", () => this.switchMainTab("terminal"));
     document.getElementById("nav-chain")?.addEventListener("click", () => this.switchMainTab("chain"));
+    document.getElementById("nav-positions")?.addEventListener("click", () => {
+      this.switchMainTab("positions");
+      this.positions.refresh();
+    });
     document.getElementById("nav-journal")?.addEventListener("click", () => {
       this.switchMainTab("journal");
       this.journal.refresh();
@@ -130,16 +134,19 @@ class TerminalApp {
     const navs = {
       terminal: document.getElementById("nav-terminal"),
       chain: document.getElementById("nav-chain"),
+      positions: document.getElementById("nav-positions"),
       journal: document.getElementById("nav-journal"),
       storage: document.getElementById("nav-storage"),
     };
     for (const k of Object.keys(views)) {
       views[k]?.classList.toggle("hidden", k !== tab);
+    }
+    for (const k of Object.keys(navs)) {
       navs[k]?.classList.toggle("active", k === tab);
     }
     const posCard = document.getElementById("positions-orders-card");
     if (posCard) {
-      posCard.classList.toggle("hidden", tab !== "terminal" && tab !== "chain");
+      posCard.classList.toggle("hidden", tab !== "terminal" && tab !== "chain" && tab !== "positions");
     }
     if (tab === "terminal") {
       requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());

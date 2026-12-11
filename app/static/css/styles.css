@@ -1,17 +1,17 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 :root {
-  --bg-canvas: #080c14;
-  --bg-card: #101726;
-  --bg-elevated: #172033;
-  --bg-hover: #1d283f;
-  --border: rgba(148, 163, 184, 0.12);
-  --border-bright: rgba(148, 163, 184, 0.24);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
+  --bg-canvas: #0b0b0e;
+  --bg-card: #131418;
+  --bg-elevated: #1b1c21;
+  --bg-hover: #22242b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-bright: rgba(255, 255, 255, 0.16);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
   --green-bright: #10b981;
   --red-bright: #ef4444;
-  --blue: #3b82f6;
+  --blue: #2563eb;
 }
 
 * { box-sizing: border-box; }
@@ -19,7 +19,7 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: radial-gradient(ellipse at top, rgba(37, 99, 235, 0.08), transparent 55%), var(--bg-canvas);
+  background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 13.5px;
@@ -63,7 +63,7 @@ html, body {
 }
 
 .oc-table th {
-  background: #141a26;
+  background: #18191e;
   border-bottom: 1px solid var(--border-bright);
   font-weight: 600;
   font-size: 11px;
@@ -97,7 +97,7 @@ html, body {
 }
 
 .oc-row { transition: background-color 0.1s ease; }
-.oc-row:hover { background-color: #1c2434; }
+.oc-row:hover { background-color: #202229; }
 
 .oc-atm-row {
   background: rgba(59, 130, 246, 0.2) !important;

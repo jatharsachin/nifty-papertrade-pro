@@ -26,14 +26,14 @@ export class ChartInstance {
   init() {
     if (!this.container || typeof window.LightweightCharts === "undefined") return;
     this.chart = window.LightweightCharts.createChart(this.container, {
-      layout: { background: { color: "#0b111c" }, textColor: "#94a3b8" },
+      layout: { background: { color: "#0e0f13" }, textColor: "#a1a1aa" },
       grid: {
-        vertLines: { color: "rgba(148,163,184,0.06)" },
-        horzLines: { color: "rgba(148,163,184,0.06)" },
+        vertLines: { color: "rgba(255,255,255,0.04)" },
+        horzLines: { color: "rgba(255,255,255,0.04)" },
       },
       crosshair: { mode: 0 },
-      rightPriceScale: { borderColor: "rgba(148,163,184,0.16)" },
-      timeScale: { borderColor: "rgba(148,163,184,0.16)", timeVisible: true, secondsVisible: true },
+      rightPriceScale: { borderColor: "rgba(255,255,255,0.12)" },
+      timeScale: { borderColor: "rgba(255,255,255,0.12)", timeVisible: true, secondsVisible: true },
     });
 
     this.series = this.chart.addCandlestickSeries({

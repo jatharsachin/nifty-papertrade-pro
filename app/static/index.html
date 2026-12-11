@@ -8,23 +8,24 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
-<body class="min-h-screen flex flex-col bg-[#080c14] text-slate-100">
+<body class="min-h-screen flex flex-col bg-[#0b0b0e] text-zinc-100">
 
-  <!-- CLEAN MODERN TOP NAVBAR (NOT CRAMPED) -->
-  <header class="bg-[#0c121e]/90 backdrop-blur-md border-b border-slate-800/80 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+  <!-- CLEAN MODERN TOP NAVBAR -->
+  <header class="bg-[#111216]/95 backdrop-blur-md border-b border-zinc-800 px-4 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
     <div class="flex items-center gap-6">
       <div class="flex items-center gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-bold text-white text-xs shadow-lg shadow-blue-500/25">NP</div>
+        <div class="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700 flex items-center justify-center font-bold text-white text-xs">NP</div>
         <div>
-          <div class="font-bold text-sm tracking-tight text-white">NIFTY <span class="text-blue-400">PaperTrade</span></div>
-          <div class="text-[10px] text-slate-400">Fyers Realtime Terminal</div>
+          <div class="font-bold text-sm tracking-tight text-white">NIFTY <span class="text-emerald-400">PaperTrade</span></div>
+          <div class="text-[10px] text-zinc-400">Fyers Realtime Terminal</div>
         </div>
       </div>
 
       <!-- PILL NAVIGATION -->
-      <nav class="flex items-center gap-1 bg-[#080c14] p-1 rounded-full border border-slate-800">
+      <nav class="flex items-center gap-1 bg-[#0b0b0e] p-1 rounded-full border border-zinc-800">
         <button id="nav-terminal" class="nav-pill active">Trade &amp; Chart</button>
         <button id="nav-chain" class="nav-pill">Option Chain</button>
+        <button id="nav-positions" class="nav-pill">Positions &amp; Orders</button>
         <button id="nav-journal" class="nav-pill">Journal</button>
         <button id="nav-storage" class="nav-pill">Storage</button>
       </nav>

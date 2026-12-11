@@ -56,6 +56,50 @@ export class OptionChainController {
         this.onSelectChart(symbol);
       }
     });
+
+    this._initColumnResizers();
+  }
+
+  _initColumnResizers() {
+    const headerRow = document.getElementById("oc-col-headers");
+    const table = document.getElementById("oc-table");
+    if (!headerRow || !table) return;
+
+    const prefs = loadPrefs();
+    const savedWidths = prefs.ocColWidths || {};
+    headerRow.querySelectorAll("th[data-col]").forEach((th) => {
+      const col = th.dataset.col;
+      if (savedWidths[col]) {
+        th.style.width = `${savedWidths[col]}px`;
+        th.style.minWidth = `${savedWidths[col]}px`;
+      }
+      const handle = th.querySelector(".col-resizer");
+      if (!handle) return;
+
+      handle.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        table.style.tableLayout = "fixed";
+        const startX = e.pageX;
+        const startW = th.getBoundingClientRect().width;
+        handle.classList.add("active");
+
+        const onMove = (ev) => {
+          const newW = Math.max(48, Math.round(startW + (ev.pageX - startX)));
+          th.style.width = `${newW}px`;
+          th.style.minWidth = `${newW}px`;
+        };
+        const onUp = () => {
+          handle.classList.remove("active");
+          document.removeEventListener("mousemove", onMove);
+          document.removeEventListener("mouseup", onUp);
+          const curWidths = loadPrefs().ocColWidths || {};
+          curWidths[col] = Math.round(th.getBoundingClientRect().width);
+          savePref("ocColWidths", curWidths);
+        };
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+      });
+    });
   }
 
   _computeMaxPain(rows) {
@@ -98,7 +142,6 @@ export class OptionChainController {
     this.lastChain = snap;
     const spot = snap.spot?.ltp || 0;
 
-    // Top Sensibull metrics bar
     const mpEl = document.getElementById("oc-max-pain");
     const maxPain = this._computeMaxPain(snap.chain);
     if (mpEl && maxPain) mpEl.textContent = String(maxPain);
@@ -156,9 +199,11 @@ export class OptionChainController {
               <td class="text-center text-slate-300 ${ceItm}" data-f="ce-delta">${Number(ce.delta || 0).toFixed(2)}</td>
               <td class="text-right text-slate-300 ${ceItm}" data-f="ce-oichg">${fmtLakh(ce.oi_change)}</td>
               <td class="text-right ${ceItm}" data-f="ce-oipct">${fmtChgPct(ce.oi, ce.oi_change)}</td>
-              <td class="text-right text-slate-200 font-medium ${ceItm}" data-f="ce-oi">${fmtLakh(ce.oi)}</td>
               <td class="${ceItm}">
-                <div class="oi-bar-wrap-ce ml-auto"><div class="oi-bar-pill-ce" data-f="ce-bar" style="width:${ceOiPct}%"></div></div>
+                <div class="flex items-center justify-end gap-2">
+                  <span class="text-slate-200 font-medium" data-f="ce-oi">${fmtLakh(ce.oi)}</span>
+                  <div class="oi-bar-wrap-ce"><div class="oi-bar-pill-ce" data-f="ce-bar" style="width:${ceOiPct}%"></div></div>
+                </div>
               </td>
               <td class="${ceItm}">
                 <div class="flex items-center justify-end gap-2">
@@ -182,9 +227,11 @@ export class OptionChainController {
                 </div>
               </td>
               <td class="${peItm}">
-                <div class="oi-bar-wrap-pe"><div class="oi-bar-pill-pe" data-f="pe-bar" style="width:${peOiPct}%"></div></div>
+                <div class="flex items-center justify-start gap-2">
+                  <div class="oi-bar-wrap-pe"><div class="oi-bar-pill-pe" data-f="pe-bar" style="width:${peOiPct}%"></div></div>
+                  <span class="text-slate-200 font-medium" data-f="pe-oi">${fmtLakh(pe.oi)}</span>
+                </div>
               </td>
-              <td class="text-right text-slate-200 font-medium ${peItm}" data-f="pe-oi">${fmtLakh(pe.oi)}</td>
               <td class="text-right ${peItm}" data-f="pe-oipct">${fmtChgPct(pe.oi, pe.oi_change)}</td>
               <td class="text-right text-slate-300 ${peItm}" data-f="pe-oichg">${fmtLakh(pe.oi_change)}</td>
               <td class="text-center text-slate-300 ${peItm}" data-f="pe-delta">${Number(pe.delta || 0).toFixed(2)}</td>
@@ -195,7 +242,6 @@ export class OptionChainController {
       return;
     }
 
-    // In-place DOM updates (zero hover flicker / zero column shift)
     for (const row of rows) {
       const tr = this.tbody.querySelector(`tr[data-strike="${row.strike}"]`);
       if (!tr) continue;

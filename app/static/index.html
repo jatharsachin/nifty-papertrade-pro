@@ -315,27 +315,25 @@
       </div>
 
       <div class="overflow-x-auto">
-        <table class="w-full text-right oc-table tabular-nums border-collapse">
+        <table id="oc-table" class="w-full text-right oc-table tabular-nums border-collapse">
           <thead>
             <tr>
-              <th colspan="6" class="text-right !bg-[#3d1c22] !text-rose-200 pr-4 border-b border-rose-500/20">CALLS</th>
+              <th colspan="5" class="text-right !bg-[#3d1c22] !text-rose-200 pr-4 border-b border-rose-500/20">CALLS</th>
               <th class="text-center !bg-[#1c2331] text-white"></th>
-              <th colspan="6" class="text-left !bg-[#163829] !text-emerald-200 pl-4 border-b border-emerald-500/20">PUTS</th>
+              <th colspan="5" class="text-left !bg-[#163829] !text-emerald-200 pl-4 border-b border-emerald-500/20">PUTS</th>
             </tr>
-            <tr>
-              <th class="text-center">Delta</th>
-              <th class="text-right">OI Chg</th>
-              <th class="text-right">OI Chg%</th>
-              <th class="text-right">OI-lakh</th>
-              <th class="text-right">Call OI</th>
-              <th class="text-right">LTP</th>
-              <th class="text-center !bg-[#1c2331] text-slate-200">Strike ↓</th>
-              <th class="text-left">LTP</th>
-              <th class="text-left">Put OI</th>
-              <th class="text-right">OI-lakh</th>
-              <th class="text-right">OI Chg%</th>
-              <th class="text-right">OI Chg</th>
-              <th class="text-center">Delta</th>
+            <tr id="oc-col-headers">
+              <th class="text-center" data-col="ce-delta">Delta<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="ce-oichg">OI Chg<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="ce-oipct">OI Chg%<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="ce-oi">Call OI (L)<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="ce-ltp">CE LTP<div class="col-resizer"></div></th>
+              <th class="text-center !bg-[#1c2331] text-slate-200" data-col="strike">Strike ↓<div class="col-resizer"></div></th>
+              <th class="text-left" data-col="pe-ltp">PE LTP<div class="col-resizer"></div></th>
+              <th class="text-left" data-col="pe-oi">Put OI (L)<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="pe-oipct">OI Chg%<div class="col-resizer"></div></th>
+              <th class="text-right" data-col="pe-oichg">OI Chg<div class="col-resizer"></div></th>
+              <th class="text-center" data-col="pe-delta">Delta</th>
             </tr>
           </thead>
           <tbody id="oc-tbody"></tbody>

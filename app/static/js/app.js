@@ -136,6 +136,10 @@ class TerminalApp {
       views[k]?.classList.toggle("hidden", k !== tab);
       navs[k]?.classList.toggle("active", k === tab);
     }
+    const posCard = document.getElementById("positions-orders-card");
+    if (posCard) {
+      posCard.classList.toggle("hidden", tab !== "terminal" && tab !== "chain");
+    }
     if (tab === "terminal") {
       requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());
     }

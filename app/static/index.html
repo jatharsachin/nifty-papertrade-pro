@@ -193,31 +193,32 @@
         </div>
       </div>
 
-      <!-- POSITIONS & ORDERS CARD -->
-      <div class="pro-card overflow-hidden">
-        <div class="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <button id="pos-tab-active" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white">Positions (<span id="pos-count">0</span>)</button>
-            <button id="pos-tab-orders" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800">Orders (<span id="ord-count">0</span>)</button>
-          </div>
-          <span id="pos-total-mtm" class="text-sm font-bold tabular-nums">MTM: ₹0.00</span>
+      <!-- POSITIONS & ORDERS CARD (MOVED OUTSIDE SO IT SHOWS IN BOTH TRADE & OPTION CHAIN) -->
+    </div>
+
+    <div id="positions-orders-card" class="pro-card overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-800/80 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <button id="pos-tab-active" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white">Positions (<span id="pos-count">0</span>)</button>
+          <button id="pos-tab-orders" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-800">Orders (<span id="ord-count">0</span>)</button>
         </div>
-        <div id="panel-positions" class="overflow-x-auto">
-          <table class="w-full text-left oc-table tabular-nums">
-            <thead>
-              <tr><th>Contract</th><th>Qty</th><th>Avg</th><th>LTP</th><th>SL / Tgt</th><th>MTM</th><th class="text-right">Action</th></tr>
-            </thead>
-            <tbody id="positions-tbody"><tr><td colspan="7" class="text-center py-8 text-slate-500">No active positions</td></tr></tbody>
-          </table>
-        </div>
-        <div id="panel-orders" class="hidden overflow-x-auto">
-          <table class="w-full text-left oc-table tabular-nums">
-            <thead>
-              <tr><th>Contract</th><th>Type</th><th>Qty</th><th>Price</th><th>Status</th><th class="text-right">Action</th></tr>
-            </thead>
-            <tbody id="orders-tbody"></tbody>
-          </table>
-        </div>
+        <span id="pos-total-mtm" class="text-sm font-bold tabular-nums">MTM: ₹0.00</span>
+      </div>
+      <div id="panel-positions" class="overflow-x-auto">
+        <table class="w-full text-left oc-table tabular-nums">
+          <thead>
+            <tr><th>Contract</th><th>Qty</th><th>Avg</th><th>LTP</th><th>SL / Tgt</th><th>MTM</th><th class="text-right">Action</th></tr>
+          </thead>
+          <tbody id="positions-tbody"><tr><td colspan="7" class="text-center py-8 text-slate-500">No active positions</td></tr></tbody>
+        </table>
+      </div>
+      <div id="panel-orders" class="hidden overflow-x-auto">
+        <table class="w-full text-left oc-table tabular-nums">
+          <thead>
+            <tr><th>Contract</th><th>Type</th><th>Qty</th><th>Price</th><th>Status</th><th class="text-right">Action</th></tr>
+          </thead>
+          <tbody id="orders-tbody"></tbody>
+        </table>
       </div>
     </div>
 

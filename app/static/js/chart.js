@@ -214,7 +214,7 @@ export class ChartController {
     this.resolution = prefs.resolution || "1";
     this.drawMode = null;
     this.emaEnabled = Boolean(prefs.emaEnabled);
-    this.isDual = Boolean(prefs.isDual);
+    this.layoutMode = prefs.layoutMode || "3x"; // "1x" | "2x" | "3x"
 
     const resetDraw = () => this.setDrawMode(null);
     this.primary = new ChartInstance({
@@ -231,6 +231,13 @@ export class ChartController {
       defaultSymbol: prefs.chart2Symbol || SPOT_SYMBOL,
       onDrawUsed: resetDraw,
     });
+    this.tertiary = new ChartInstance({
+      containerId: "tv-chart-3",
+      symbolLabelId: "chart3-symbol",
+      ltpLabelId: "chart3-ltp",
+      defaultSymbol: prefs.chart3Symbol || SPOT_SYMBOL,
+      onDrawUsed: resetDraw,
+    });
     this.countdownLabel = document.getElementById("chart-countdown");
   }
 
@@ -245,12 +252,14 @@ export class ChartController {
   init() {
     this.primary.resolution = this.resolution;
     this.secondary.resolution = this.resolution;
+    this.tertiary.resolution = this.resolution;
     this.primary.emaEnabled = this.emaEnabled;
     this.secondary.emaEnabled = this.emaEnabled;
+    this.tertiary.emaEnabled = this.emaEnabled;
     this.primary.init();
     this.secondary.init();
+    this.tertiary.init();
     this._bindToolbar();
-    // Apply saved UI states on startup
     document.querySelectorAll(".tf-btn").forEach((b) => {
       b.className = b.dataset.tf === this.resolution
         ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
@@ -260,7 +269,7 @@ export class ChartController {
     if (emaBtn && this.emaEnabled) {
       emaBtn.classList.add("bg-amber-500/20", "text-amber-300");
     }
-    if (this.isDual) this.setDualLayout(true);
+    this.setLayoutMode(this.layoutMode);
     setInterval(() => this._updateCountdown(), 1000);
   }
 
@@ -286,14 +295,14 @@ export class ChartController {
           : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
       });
       this.primary.loadSymbol(this.primary.activeSymbol, this.resolution);
-      if (this.isDual) this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
+      if (this.layoutMode !== "1x") this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
+      if (this.layoutMode === "3x") this.tertiary.loadSymbol(this.tertiary.activeSymbol, this.resolution);
     });
 
-    // Dual-window 1x / 2x toggle
-    document.getElementById("btn-layout-1x")?.addEventListener("click", () => this.setDualLayout(false));
-    document.getElementById("btn-layout-2x")?.addEventListener("click", () => this.setDualLayout(true));
+    document.getElementById("btn-layout-1x")?.addEventListener("click", () => this.setLayoutMode("1x"));
+    document.getElementById("btn-layout-2x")?.addEventListener("click", () => this.setLayoutMode("2x"));
+    document.getElementById("btn-layout-3x")?.addEventListener("click", () => this.setLayoutMode("3x"));
 
-    // Left-side TradingView Drawing Toolbar
     document.getElementById("tool-cursor")?.addEventListener("click", () => this.setDrawMode(null));
     document.getElementById("tool-hline")?.addEventListener("click", () => {
       this.setDrawMode(this.drawMode === "hline" ? null : "hline");
@@ -308,42 +317,63 @@ export class ChartController {
       e.currentTarget.classList.toggle("text-amber-300", this.emaEnabled);
       this.primary.toggleEma(this.emaEnabled);
       this.secondary.toggleEma(this.emaEnabled);
+      this.tertiary.toggleEma(this.emaEnabled);
     });
     document.getElementById("tool-clear")?.addEventListener("click", () => {
       this.primary.clearDrawings();
       this.secondary.clearDrawings();
+      this.tertiary.clearDrawings();
       this.setDrawMode(null);
     });
   }
 
-  setDualLayout(dual) {
-    this.isDual = dual;
-    savePref("isDual", dual);
+  setLayoutMode(mode) {
+    this.layoutMode = mode;
+    savePref("layoutMode", mode);
+    const rightCol = document.getElementById("charts-right-col");
+    const leftCol = document.getElementById("charts-left-col");
     const pane2 = document.getElementById("chart-pane-2");
+    const pane3 = document.getElementById("chart-pane-3");
     const grid = document.getElementById("charts-grid");
-    const b1 = document.getElementById("btn-layout-1x");
-    const b2 = document.getElementById("btn-layout-2x");
+    const c1 = document.getElementById("tv-chart-1");
+    const c2 = document.getElementById("tv-chart-2");
+    const c3 = document.getElementById("tv-chart-3");
 
-    pane2?.classList.toggle("hidden", !dual);
+    rightCol?.classList.toggle("hidden", mode === "1x");
+    pane2?.classList.toggle("hidden", mode === "1x");
+    pane3?.classList.toggle("hidden", mode !== "3x");
+
     if (grid) {
-      grid.className = dual
-        ? "flex-1 grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800"
-        : "flex-1 grid grid-cols-1";
+      grid.className = mode === "1x"
+        ? "flex-1 grid grid-cols-1"
+        : "flex-1 grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-slate-800";
     }
-    if (b1 && b2) {
-      b1.className = !dual
+    if (leftCol) {
+      leftCol.className = mode === "1x" ? "flex flex-col" : "lg:col-span-7 flex flex-col";
+    }
+    if (c1) c1.style.height = mode === "3x" ? "508px" : "460px";
+    if (c2) c2.style.height = mode === "3x" ? "238px" : "460px";
+    if (c3) c3.style.height = "238px";
+
+    const btns = {
+      "1x": document.getElementById("btn-layout-1x"),
+      "2x": document.getElementById("btn-layout-2x"),
+      "3x": document.getElementById("btn-layout-3x"),
+    };
+    for (const [k, el] of Object.entries(btns)) {
+      if (!el) continue;
+      el.className = k === mode
         ? "px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
         : "px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
-      b2.className = dual
-        ? "px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
-        : "px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
     }
-    if (dual) {
-      this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
-    }
+
+    if (mode !== "1x") this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
+    if (mode === "3x") this.tertiary.loadSymbol(this.tertiary.activeSymbol, this.resolution);
+
     requestAnimationFrame(() => {
       this.primary.chart?.timeScale().fitContent();
-      if (dual) this.secondary.chart?.timeScale().fitContent();
+      if (mode !== "1x") this.secondary.chart?.timeScale().fitContent();
+      if (mode === "3x") this.tertiary.chart?.timeScale().fitContent();
     });
   }
 
@@ -351,6 +381,7 @@ export class ChartController {
     this.drawMode = mode;
     this.primary.setDrawMode(mode);
     this.secondary.setDrawMode(mode);
+    this.tertiary.setDrawMode(mode);
     const map = { null: "tool-cursor", hline: "tool-hline", trend: "tool-trend" };
     ["tool-cursor", "tool-hline", "tool-trend"].forEach((id) => {
       const el = document.getElementById(id);
@@ -375,16 +406,21 @@ export class ChartController {
   loadSymbol(symbol) {
     const sel = document.getElementById("chart-symbol-select");
     if (sel) sel.value = symbol;
-    if (this.isDual && symbol !== SPOT_SYMBOL) {
-      savePref("chart2Symbol", symbol);
-      this.secondary.loadSymbol(symbol, this.resolution);
+    if (this.layoutMode !== "1x" && symbol !== SPOT_SYMBOL) {
+      if (symbol.endsWith("PE") && this.layoutMode === "3x") {
+        savePref("chart3Symbol", symbol);
+        this.tertiary.loadSymbol(symbol, this.resolution);
+      } else {
+        savePref("chart2Symbol", symbol);
+        this.secondary.loadSymbol(symbol, this.resolution);
+      }
     } else {
       savePref("chart1Symbol", symbol);
       this.primary.loadSymbol(symbol, this.resolution);
     }
   }
 
-  onSnapshot(snap) {
+  onSnapshot(snap, ceLeg = null, peLeg = null) {
     const spotSym = snap?.query_symbol || SPOT_SYMBOL;
     const sel = document.getElementById("chart-symbol-select");
     if (sel && snap?.connected && Array.isArray(snap.chain) && sel.options.length <= 1) {
@@ -394,18 +430,21 @@ export class ChartController {
         if (r.PE?.symbol) opts.push(`<option value="${r.PE.symbol}">${r.strike} PE</option>`);
       }
       sel.innerHTML = opts.join("");
-      sel.value = this.isDual ? this.secondary.activeSymbol : this.primary.activeSymbol;
+      sel.value = this.layoutMode !== "1x" ? this.secondary.activeSymbol : this.primary.activeSymbol;
     }
 
     this.primary.onSnapshot(snap, spotSym);
-    if (this.isDual) {
-      if (this.secondary.activeSymbol === SPOT_SYMBOL && Array.isArray(snap.chain)) {
-        const atm = snap.chain.find((r) => r.is_atm);
-        if (atm?.CE?.symbol) {
-          this.secondary.loadSymbol(atm.CE.symbol, this.resolution);
-        }
+    if (this.layoutMode !== "1x") {
+      if (ceLeg?.symbol && this.secondary.activeSymbol === SPOT_SYMBOL) {
+        this.secondary.loadSymbol(ceLeg.symbol, this.resolution);
       }
-      this.secondary.onSnapshot(snap);
+      this.secondary.onSnapshot(snap, spotSym);
+    }
+    if (this.layoutMode === "3x") {
+      if (peLeg?.symbol && this.tertiary.activeSymbol === SPOT_SYMBOL) {
+        this.tertiary.loadSymbol(peLeg.symbol, this.resolution);
+      }
+      this.tertiary.onSnapshot(snap, spotSym);
     }
   }
 }

@@ -17,9 +17,15 @@ class ChargesBreakdown:
     total: float
 
 
-def calculate_charges(side: str, price: float, qty: int) -> ChargesBreakdown:
+def calculate_charges(
+    side: str,
+    price: float,
+    qty: int,
+    brokerage_per_order: float | None = None,
+) -> ChargesBreakdown:
     turnover = max(0.0, float(price) * int(qty))
-    brokerage = settings.BROKERAGE_PER_ORDER if turnover > 0 else 0.0
+    brk = brokerage_per_order if brokerage_per_order is not None else settings.BROKERAGE_PER_ORDER
+    brokerage = brk if turnover > 0 else 0.0
     exchange_txn = turnover * settings.EXCHANGE_TXN_RATE
     sebi_fee = turnover * settings.SEBI_TURNOVER_RATE
     stt = turnover * settings.STT_SELL_RATE if side.upper() == "SELL" else 0.0
@@ -44,13 +50,18 @@ def calculate_required_margin(
     lots: int,
     lot_size: int | None = None,
     has_hedge: bool = False,
+    sell_margin_per_lot: float | None = None,
+    hedge_benefit_pct: float | None = None,
+    buy_multiplier: float = 1.0,
 ) -> float:
     ls = lot_size if lot_size is not None else settings.NIFTY_LOT_SIZE
     qty = int(lots) * ls
     if side.upper() == "BUY":
-        return round_currency(max(0.0, float(price)) * qty)
+        return round_currency(max(0.0, float(price)) * qty * max(0.1, float(buy_multiplier)))
 
-    base_sell_margin = settings.OPTION_SELL_MARGIN_PER_LOT * int(lots)
+    per_lot = sell_margin_per_lot if sell_margin_per_lot is not None else settings.OPTION_SELL_MARGIN_PER_LOT
+    benefit = (hedge_benefit_pct / 100.0) if hedge_benefit_pct is not None else settings.HEDGE_MARGIN_BENEFIT_PCT
+    base_sell_margin = per_lot * int(lots)
     if has_hedge:
-        base_sell_margin *= (1.0 - settings.HEDGE_MARGIN_BENEFIT_PCT)
+        base_sell_margin *= max(0.05, 1.0 - benefit)
     return round_currency(base_sell_margin)

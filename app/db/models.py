@@ -44,6 +44,25 @@ class User(Base):
     risk_settings: Mapped[Optional["RiskSettings"]] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
     )
+    master_settings: Mapped[Optional["MasterSettings"]] = relationship(
+        back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
+
+
+class MasterSettings(Base):
+    __tablename__ = "master_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    custom_virtual_capital: Mapped[float] = mapped_column(Float, nullable=False, default=1_000_000.0)
+    option_sell_margin_per_lot: Mapped[float] = mapped_column(Float, nullable=False, default=125_000.0)
+    hedge_margin_benefit_pct: Mapped[float] = mapped_column(Float, nullable=False, default=55.0)
+    buy_margin_multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    brokerage_per_order: Mapped[float] = mapped_column(Float, nullable=False, default=20.0)
+    reset_pin: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    user: Mapped["User"] = relationship(back_populates="master_settings")
 
 
 class FyersAppConfig(Base):

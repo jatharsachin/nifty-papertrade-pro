@@ -117,3 +117,17 @@ async def test_profit_lock_and_replay_feed():
     assert snap["connected"] is True
     assert snap["atm_straddle"] > 0
     assert len(snap["chain"]) == 21
+
+
+def test_masters_and_protected_reset():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    with TestClient(app) as client:
+        # Direct reset without RESET confirmation or PIN must be blocked
+        bad_reset = client.post("/api/trading/reset-account", json={"confirm_text": ""})
+        assert bad_reset.status_code in (400, 403)
+
+        m_get = client.get("/api/trading/masters")
+        assert m_get.status_code == 200
+        assert "db_engine" in m_get.json()

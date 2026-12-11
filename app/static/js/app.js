@@ -165,11 +165,25 @@ class TerminalApp {
 
   async refreshStorage() {
     try {
-      const s = await apiFetch("/api/trading/storage-info");
+      const [s, m] = await Promise.all([
+        apiFetch("/api/trading/storage-info"),
+        apiFetch("/api/trading/masters"),
+      ]);
       document.getElementById("st-db-path").textContent = s.db_path;
       document.getElementById("st-db-size").textContent = `${s.size_kb} KB`;
       document.getElementById("st-orders").textContent = String(s.orders_count);
       document.getElementById("st-trades").textContent = String(s.closed_trades_count);
+      const engEl = document.getElementById("st-db-engine");
+      if (engEl && m.db_engine) engEl.textContent = m.db_engine;
+
+      document.getElementById("m-capital").value = m.custom_virtual_capital;
+      document.getElementById("m-sell-margin").value = m.option_sell_margin_per_lot;
+      document.getElementById("m-hedge-pct").value = m.hedge_margin_benefit_pct;
+      document.getElementById("m-buy-mult").value = m.buy_margin_multiplier;
+      document.getElementById("m-brokerage").value = m.brokerage_per_order;
+      document.getElementById("m-reset-pin").placeholder = m.has_reset_pin
+        ? "PIN configured (enter new PIN to change)"
+        : "Leave blank to require typing RESET";
     } catch {
       // Ignore
     }
@@ -260,16 +274,54 @@ class TerminalApp {
       }
     });
 
-    document.getElementById("btn-reset-acct")?.addEventListener("click", async () => {
-      if (!window.confirm("Reset paper account to ₹10,00,000 and close all open positions?")) return;
+    document.getElementById("btn-reset-acct")?.addEventListener("click", () => {
+      document.getElementById("reset-confirm-input").value = "";
+      document.getElementById("modal-reset-confirm")?.classList.remove("hidden");
+    });
+    document.getElementById("close-reset-modal")?.addEventListener("click", () => {
+      document.getElementById("modal-reset-confirm")?.classList.add("hidden");
+    });
+    document.getElementById("reset-confirm-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const val = document.getElementById("reset-confirm-input").value.trim();
       try {
-        await apiFetch("/api/trading/reset-account", { method: "POST" });
-        showToast("Paper account reset to ₹10,00,000", "success");
+        const res = await apiFetch("/api/trading/reset-account", {
+          method: "POST",
+          body: JSON.stringify({ confirm_text: val, pin: val }),
+        });
+        document.getElementById("modal-reset-confirm")?.classList.add("hidden");
+        showToast(`Account reset to ${fmtINR(res.virtual_capital)}`, "success");
         await Promise.all([
           this.positions.refresh(),
           this.refreshPortfolio(),
           this.journal.refresh(),
         ]);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+
+    document.getElementById("btn-master-fyers")?.addEventListener("click", () => {
+      document.getElementById("modal-fyers")?.classList.remove("hidden");
+    });
+
+    document.getElementById("masters-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const pinVal = document.getElementById("m-reset-pin").value;
+      try {
+        await apiFetch("/api/trading/masters", {
+          method: "PUT",
+          body: JSON.stringify({
+            custom_virtual_capital: Number(document.getElementById("m-capital").value),
+            option_sell_margin_per_lot: Number(document.getElementById("m-sell-margin").value),
+            hedge_margin_benefit_pct: Number(document.getElementById("m-hedge-pct").value),
+            buy_margin_multiplier: Number(document.getElementById("m-buy-mult").value),
+            brokerage_per_order: Number(document.getElementById("m-brokerage").value),
+            reset_pin: pinVal ? pinVal : null,
+          }),
+        });
+        showToast("Master settings & custom margins saved", "success");
+        await this.refreshPortfolio();
       } catch (err) {
         showToast(err.message, "error");
       }
@@ -685,7 +737,7 @@ class TerminalApp {
   _bindKeyboardShortcuts() {
     document.addEventListener("keydown", async (e) => {
       if (e.key === "Escape") {
-        const modals = ["modal-instruments", "modal-order", "modal-fyers", "modal-risk", "modal-sl"];
+        const modals = ["modal-instruments", "modal-order", "modal-fyers", "modal-risk", "modal-sl", "modal-reset-confirm"];
         const anyOpen = modals.some((id) => !document.getElementById(id)?.classList.contains("hidden"));
         if (anyOpen) {
           modals.forEach((id) => document.getElementById(id)?.classList.add("hidden"));

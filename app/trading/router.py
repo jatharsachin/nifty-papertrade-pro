@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.security import get_current_user
 from app.config import get_settings
 from app.db.database import get_db
-from app.db.models import Order, Position, RiskSettings, TradeHistory, User
+from app.db.models import MasterSettings, Order, Position, RiskSettings, TradeHistory, User
 from app.market.greeks import format_nifty_option_symbol, is_valid_price, round_currency, round_to_tick
 from app.market.ws_manager import market_manager
 from app.trading.order_engine import order_engine
@@ -545,11 +545,90 @@ async def update_risk(
     }
 
 
-@router.post("/reset-account")
-async def reset_account(
+class ResetAccountRequest(BaseModel):
+    confirm_text: str = Field(default="")
+    pin: Optional[str] = None
+
+
+class MasterSettingsUpdateRequest(BaseModel):
+    custom_virtual_capital: float = Field(ge=10000.0, le=100_000_000.0)
+    option_sell_margin_per_lot: float = Field(ge=10000.0, le=2_000_000.0)
+    hedge_margin_benefit_pct: float = Field(ge=0.0, le=90.0)
+    buy_margin_multiplier: float = Field(ge=0.1, le=5.0)
+    brokerage_per_order: float = Field(ge=0.0, le=500.0)
+    reset_pin: Optional[str] = Field(default=None, max_length=32)
+
+
+@router.get("/masters")
+async def get_masters(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
+    m = res.scalar_one_or_none()
+    return {
+        "custom_virtual_capital": m.custom_virtual_capital if m else settings.DEFAULT_VIRTUAL_CAPITAL,
+        "option_sell_margin_per_lot": m.option_sell_margin_per_lot if m else settings.OPTION_SELL_MARGIN_PER_LOT,
+        "hedge_margin_benefit_pct": m.hedge_margin_benefit_pct if m else round(settings.HEDGE_MARGIN_BENEFIT_PCT * 100.0, 1),
+        "buy_margin_multiplier": m.buy_margin_multiplier if m else 1.0,
+        "brokerage_per_order": m.brokerage_per_order if m else settings.BROKERAGE_PER_ORDER,
+        "has_reset_pin": bool(m and m.reset_pin),
+        "db_engine": "PostgreSQL (asyncpg)" if settings.DATABASE_URL.startswith("postgresql") else "SQLite 3 (WAL Mode)",
+    }
+
+
+@router.put("/masters")
+async def update_masters(
+    body: MasterSettingsUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
+    m = res.scalar_one_or_none()
+    if not m:
+        m = MasterSettings(user_id=current_user.id)
+        db.add(m)
+    m.custom_virtual_capital = body.custom_virtual_capital
+    m.option_sell_margin_per_lot = body.option_sell_margin_per_lot
+    m.hedge_margin_benefit_pct = body.hedge_margin_benefit_pct
+    m.buy_margin_multiplier = body.buy_margin_multiplier
+    m.brokerage_per_order = body.brokerage_per_order
+    if body.reset_pin is not None:
+        m.reset_pin = body.reset_pin.strip() or None
+
+    # Update user's virtual capital if no positions are open and capital changed
+    delta_cap = body.custom_virtual_capital - current_user.virtual_capital
+    if delta_cap != 0:
+        current_user.virtual_capital = round_currency(body.custom_virtual_capital)
+        current_user.available_margin = round_currency(
+            current_user.virtual_capital + current_user.realized_pnl - current_user.total_charges - current_user.blocked_margin
+        )
+    await db.commit()
+    return {
+        "custom_virtual_capital": m.custom_virtual_capital,
+        "option_sell_margin_per_lot": m.option_sell_margin_per_lot,
+        "hedge_margin_benefit_pct": m.hedge_margin_benefit_pct,
+        "buy_margin_multiplier": m.buy_margin_multiplier,
+        "brokerage_per_order": m.brokerage_per_order,
+        "has_reset_pin": bool(m.reset_pin),
+    }
+
+
+@router.post("/reset-account")
+async def reset_account(
+    body: ResetAccountRequest = ResetAccountRequest(),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    m_res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
+    m = m_res.scalar_one_or_none()
+    if m and m.reset_pin:
+        if (body.pin or "").strip() != m.reset_pin:
+            raise HTTPException(status_code=403, detail="Invalid Reset PIN. Enter your configured Reset PIN.")
+    elif body.confirm_text.strip().upper() != "RESET":
+        raise HTTPException(status_code=400, detail="Direct reset blocked. Type RESET to confirm account reset.")
+
+    target_cap = m.custom_virtual_capital if m else settings.DEFAULT_VIRTUAL_CAPITAL
     lock = order_engine.get_user_lock(current_user.id)
     async with lock:
         price_lookup = {
@@ -558,8 +637,8 @@ async def reset_account(
             if is_valid_price(t.get("ltp"))
         }
         await exit_all_positions_for_user(db, current_user, price_lookup, reason="ACCOUNT_RESET")
-        current_user.virtual_capital = settings.DEFAULT_VIRTUAL_CAPITAL
-        current_user.available_margin = settings.DEFAULT_VIRTUAL_CAPITAL
+        current_user.virtual_capital = target_cap
+        current_user.available_margin = target_cap
         current_user.blocked_margin = 0.0
         current_user.realized_pnl = 0.0
         current_user.total_charges = 0.0
@@ -569,6 +648,7 @@ async def reset_account(
         risk = risk_res.scalar_one_or_none()
         if risk:
             risk.kill_switch_triggered = False
+            risk.last_loss_at = None
         await db.commit()
         return {"status": "reset", "virtual_capital": current_user.virtual_capital}
 

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
-from app.db.models import Order, Position, RiskSettings, TradeHistory, User
+from app.db.models import MasterSettings, Order, Position, RiskSettings, TradeHistory, User
 from app.market.greeks import (
     format_nifty_option_symbol,
     is_valid_price,
@@ -249,7 +249,13 @@ class OrderEngine:
 
         now = datetime.now(timezone.utc)
         fill_px = round_to_tick(fill_price)
-        charges = calculate_charges(order.side, fill_px, order.qty)
+        m_res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == user.id))
+        master = m_res.scalar_one_or_none()
+        brk_per_ord = master.brokerage_per_order if master else None
+        sell_m_lot = master.option_sell_margin_per_lot if master else None
+        hedge_pct = master.hedge_margin_benefit_pct if master else None
+        buy_mult = master.buy_margin_multiplier if master else 1.0
+        charges = calculate_charges(order.side, fill_px, order.qty, brokerage_per_order=brk_per_ord)
 
         # Check existing open position on same symbol
         pos_res = await db.execute(
@@ -336,7 +342,14 @@ class OrderEngine:
                 rem_lots = rem_qty // pos_lot_size
                 has_hedge = await self._has_hedge_for_sell(db, user.id, order.expiry)
                 req_margin = calculate_required_margin(
-                    order.side, fill_px, rem_lots, lot_size=pos_lot_size, has_hedge=has_hedge
+                    order.side,
+                    fill_px,
+                    rem_lots,
+                    lot_size=pos_lot_size,
+                    has_hedge=has_hedge,
+                    sell_margin_per_lot=sell_m_lot,
+                    hedge_benefit_pct=hedge_pct,
+                    buy_multiplier=buy_mult,
                 )
                 if user.available_margin < req_margin:
                     order.rejection_reason = "Partial close succeeded; insufficient margin for flip"
@@ -371,7 +384,14 @@ class OrderEngine:
         pos_lot_size = symbol_master.get_lot_size(order.symbol)
         has_hedge = await self._has_hedge_for_sell(db, user.id, order.expiry)
         req_margin = calculate_required_margin(
-            order.side, fill_px, order.lots, lot_size=pos_lot_size, has_hedge=has_hedge
+            order.side,
+            fill_px,
+            order.lots,
+            lot_size=pos_lot_size,
+            has_hedge=has_hedge,
+            sell_margin_per_lot=sell_m_lot,
+            hedge_benefit_pct=hedge_pct,
+            buy_multiplier=buy_mult,
         )
         if user.available_margin < req_margin + charges.total:
             order.status = "REJECTED"

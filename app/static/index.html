@@ -29,7 +29,7 @@
         <button id="nav-positions" class="nav-pill">Positions &amp; Orders</button>
         <button id="nav-basket" class="nav-pill">Basket &amp; Payoff</button>
         <button id="nav-journal" class="nav-pill">Journal</button>
-        <button id="nav-storage" class="nav-pill">Storage</button>
+        <button id="nav-storage" class="nav-pill">Masters</button>
       </nav>
     </div>
 
@@ -417,27 +417,90 @@
       </div>
     </div>
 
-    <!-- VIEW 4: STORAGE & DATABASE -->
-    <div id="view-storage" class="hidden pro-card p-6">
-      <h2 class="text-base font-bold text-white mb-1">Local Trade Storage (SQLite WAL)</h2>
-      <p class="text-xs text-slate-400 mb-5">Every order, open position, closed trade, Fyers token, and risk setting is saved persistently on your disk.</p>
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
-          <div class="text-[11px] text-slate-400 uppercase">Database Path</div>
-          <div id="st-db-path" class="text-xs font-semibold text-blue-400 mono mt-1.5 break-all">--</div>
+    <!-- VIEW 4: MASTERS & DATABASE ENGINE -->
+    <div id="view-storage" class="hidden space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- ONE-TIME MASTERS & MARGIN CUSTOMIZER -->
+        <div class="lg:col-span-7 pro-card p-6 space-y-4">
+          <div class="flex items-center justify-between border-b border-zinc-800 pb-3">
+            <div>
+              <h2 class="text-base font-bold text-white">One-Time Masters &amp; Margin Customizer</h2>
+              <p class="text-xs text-zinc-400">Configure capital, option selling/buying margins, brokerage, and Reset PIN once — persisted in DB.</p>
+            </div>
+            <button type="button" id="btn-master-fyers" class="px-3 py-1.5 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-300 text-xs font-semibold hover:bg-blue-600/30">Fyers API Master</button>
+          </div>
+          <form id="masters-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Virtual Capital (₹)</label>
+                <input id="m-capital" type="number" step="10000" min="10000" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Option Sell Margin / Lot (₹)</label>
+                <input id="m-sell-margin" type="number" step="5000" min="10000" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Hedge Margin Benefit (%)</label>
+                <input id="m-hedge-pct" type="number" step="1" min="0" max="90" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Buy Margin Multiplier (x)</label>
+                <input id="m-buy-mult" type="number" step="0.1" min="0.1" max="5" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Brokerage / Order (₹)</label>
+                <input id="m-brokerage" type="number" step="1" min="0" max="500" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Reset Protection PIN (Optional)</label>
+                <input id="m-reset-pin" type="password" placeholder="Leave blank to require typing RESET" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs" />
+              </div>
+            </div>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs">Save Master Settings</button>
+          </form>
         </div>
-        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
-          <div class="text-[11px] text-slate-400 uppercase">Database Size</div>
-          <div id="st-db-size" class="text-xl font-bold text-white mono mt-1.5">--</div>
+
+        <!-- DATABASE ENGINE & STORAGE STATS -->
+        <div class="lg:col-span-5 pro-card p-6 space-y-4">
+          <div class="border-b border-zinc-800 pb-3">
+            <h2 class="text-base font-bold text-white">Database Engine &amp; Storage</h2>
+            <p class="text-xs text-zinc-400">Async SQLAlchemy 2.0 (SQLite WAL default; PostgreSQL asyncpg ready via <code class="text-zinc-300">DATABASE_URL</code>).</p>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="p-3.5 rounded-xl bg-[#0b0b0e] border border-zinc-800 col-span-2">
+              <div class="text-[10px] text-zinc-400 uppercase">Active Engine</div>
+              <div id="st-db-engine" class="text-sm font-bold text-emerald-400 mt-1">SQLite 3 (WAL Mode)</div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-[#0b0b0e] border border-zinc-800 col-span-2">
+              <div class="text-[10px] text-zinc-400 uppercase">Database Path</div>
+              <div id="st-db-path" class="text-xs font-semibold text-blue-400 mono mt-1 break-all">--</div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-[#0b0b0e] border border-zinc-800">
+              <div class="text-[10px] text-zinc-400 uppercase">Size</div>
+              <div id="st-db-size" class="text-lg font-bold text-white mono mt-1">--</div>
+            </div>
+            <div class="p-3.5 rounded-xl bg-[#0b0b0e] border border-zinc-800">
+              <div class="text-[10px] text-zinc-400 uppercase">Orders / Trades</div>
+              <div class="text-lg font-bold text-white mono mt-1"><span id="st-orders">0</span> / <span id="st-trades" class="text-emerald-400">0</span></div>
+            </div>
+          </div>
+          <a href="/api/trading/journal/csv" class="inline-block px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-semibold text-white">Export Trade Journal (.CSV)</a>
         </div>
-        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
-          <div class="text-[11px] text-slate-400 uppercase">Total Orders</div>
-          <div id="st-orders" class="text-xl font-bold text-white mono mt-1.5">0</div>
+      </div>
+    </div>
+
+    <!-- PROTECTED RESET MODAL (PREVENTS DIRECT ACCIDENTAL RESET) -->
+    <div id="modal-reset-confirm" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+      <div class="pro-card w-full max-w-sm p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-amber-400">Protected Account Reset</h3>
+          <button id="close-reset-modal" class="text-zinc-400 hover:text-white text-sm">✕</button>
         </div>
-        <div class="p-4 rounded-xl bg-[#080c14] border border-slate-800">
-          <div class="text-[11px] text-slate-400 uppercase">Closed Trades</div>
-          <div id="st-trades" class="text-xl font-bold text-emerald-400 mono mt-1.5">0</div>
-        </div>
+        <p id="reset-modal-hint" class="text-xs text-zinc-400">Direct reset is disabled. Type <strong class="text-white">RESET</strong> (or your Reset PIN) to confirm closing all positions and resetting capital.</p>
+        <form id="reset-confirm-form" class="space-y-3">
+          <input id="reset-confirm-input" type="text" required placeholder="Type RESET or enter PIN" class="w-full px-3 py-2 rounded-xl bg-[#0b0b0e] border border-zinc-700 text-white text-xs" />
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs">Confirm Reset Account</button>
+        </form>
       </div>
     </div>
 

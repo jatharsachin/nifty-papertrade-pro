@@ -1,41 +1,70 @@
 import { fmtINR } from "./api.js";
 
-export function renderPayoffChart(canvasId, legs, spot) {
+// Expiry payoff is linear between strikes. Only calls have a slope above the last strike.
+export function expiryPayoff(legs, lotSize) {
+  const quantities = legs.map((leg) => (leg.side === "BUY" ? 1 : -1) * (leg.qty ?? leg.lots * (leg.units ?? lotSize)));
+  const profit = (price) => legs.reduce((sum, leg, i) => {
+    if (["EQ","FUT"].includes(leg.option_type)) return sum + quantities[i] * (price - (leg.avg_price ?? leg.ltp));
+    const diff = (price - leg.strike) * (leg.option_type === "CE" ? 1 : -1);
+    return sum + quantities[i] * (Math.max(0, diff) - (leg.avg_price ?? leg.ltp));
+  }, 0);
+  const slope = legs.reduce((sum, leg, i) => leg.option_type !== "PE" ? sum + quantities[i] : sum, 0);
+  const knots = [...new Set([0, ...legs.map((leg) => leg.strike)])].sort((a, b) => a - b);
+  const values = knots.map(profit);
+  const roots = new Set();
+  for (let i = 0; i < knots.length; i++) {
+    const x = knots[i], y = values[i];
+    if (Math.abs(y) < 1e-8) roots.add(x);
+    if (i && y * values[i - 1] < 0) {
+      roots.add(x - (x - knots[i - 1]) * y / (y - values[i - 1]));
+    }
+  }
+  if (values.at(-1) * slope < 0) roots.add(knots.at(-1) - values.at(-1) / slope);
+  return {
+    profit,
+    maxProfit: slope > 0 ? Infinity : Math.max(0, ...values),
+    maxLoss: slope < 0 ? -Infinity : Math.min(0, ...values),
+    breakevens: [...new Set([...roots].map((value) => Number(value.toFixed(2))))],
+  };
+}
+
+export function renderPayoffChart(canvasId, legs, spot, lotSize, isSpot=true) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
-  const w = canvas.width = canvas.clientWidth || 720;
-  const h = canvas.height = canvas.clientHeight || 260;
-
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#0e0f13";
+  const w = canvas.clientWidth || 720;
+  const h = canvas.clientHeight || 260;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  ctx.scale(scale, scale);
+  const light = document.documentElement.dataset.theme === "light";
+  ctx.fillStyle = light ? "#fafbff" : "#0f121b";
   ctx.fillRect(0, 0, w, h);
-
-  if (!legs || legs.length === 0 || !spot) {
-    ctx.fillStyle = "#71717a";
-    ctx.font = "12px Inter, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("Add basket legs or open positions to view live expiry payoff", w / 2, h / 2);
+  ctx.font = "12px Segoe UI, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = light ? "#405270" : "#a3aec8";
+  const mpEl = document.getElementById("payoff-max-profit");
+  const mlEl = document.getElementById("payoff-max-loss");
+  const beEl = document.getElementById("payoff-breakeven");
+  const mixed = new Set(legs.map((leg) => [leg.group,leg.expiry].join(":"))).size > 1;
+  if (!legs.length || !spot || mixed) {
+    mpEl.textContent = mlEl.textContent = beEl.textContent = "—";
+    ctx.fillText(mixed ? "Payoff needs one underlying and expiry" : "Choose a strategy and connect a feed", w / 2, h / 2, w - 20);
     return;
   }
 
-  const strikes = legs.map((l) => Number(l.strike));
-  const minS = Math.min(...strikes, spot) - 500;
-  const maxS = Math.max(...strikes, spot) + 500;
-  const steps = 120;
-  const points = [];
+  const { profit, maxProfit, maxLoss, breakevens } = expiryPayoff(legs, lotSize);
+  mpEl.textContent = Number.isFinite(maxProfit) ? fmtINR(maxProfit) : "Unlimited";
+  mlEl.textContent = Number.isFinite(maxLoss) ? fmtINR(maxLoss) : "Unlimited";
+  beEl.textContent = breakevens.join(", ") || "—";
 
-  for (let i = 0; i <= steps; i++) {
-    const px = minS + ((maxS - minS) * i) / steps;
-    let pnl = 0;
-    for (const leg of legs) {
-      const qty = Number(leg.qty || (leg.lots || 1) * 75);
-      const prem = Number(leg.avg_price ?? leg.ltp ?? 0);
-      const intrinsic = leg.option_type === "CE" ? Math.max(0, px - leg.strike) : Math.max(0, leg.strike - px);
-      pnl += leg.side === "BUY" ? (intrinsic - prem) * qty : (prem - intrinsic) * qty;
-    }
-    points.push({ x: px, y: pnl });
-  }
+  const strikes = legs.map((leg) => leg.strike).filter(x => x > 0);
+  const span = Math.max(spot * 0.02, 1);
+  const minS = Math.max(0, Math.floor(Math.min(...strikes, ...breakevens, spot) - span));
+  const maxS = Math.ceil(Math.max(...strikes, ...breakevens, spot) + span);
+  const points = [...new Set([minS, ...strikes, ...breakevens, maxS])]
+    .sort((a, b) => a - b).map((x) => ({ x, y: profit(x) }));
 
   const ys = points.map((p) => p.y);
   const minY = Math.min(...ys, -1000);
@@ -46,7 +75,7 @@ export function renderPayoffChart(canvasId, legs, spot) {
 
   // Zero line
   const y0 = toY(0);
-  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.strokeStyle = light ? "#b6bed4" : "rgba(255,255,255,0.2)";
   ctx.setLineDash([4, 4]);
   ctx.beginPath();
   ctx.moveTo(pad, y0);
@@ -74,17 +103,13 @@ export function renderPayoffChart(canvasId, legs, spot) {
     ctx.stroke();
   }
 
-  // Max Profit / Max Loss / Breakevens
-  const breakevens = [];
-  for (let i = 1; i < points.length; i++) {
-    if ((points[i - 1].y <= 0 && points[i].y > 0) || (points[i - 1].y >= 0 && points[i].y < 0)) {
-      breakevens.push(Math.round(points[i].x));
-    }
+  ctx.fillStyle = light ? "#465778" : "#9ca6bf";
+  ctx.fillText(minS, pad, h - 8);
+  ctx.fillText(maxS, w - pad, h - 8);
+  ctx.fillText(`${isSpot ? "Spot" : "Ref"} ${spot.toFixed(2)}`, Math.max(70, Math.min(w - 70, xSpot)), h - 8);
+  for (const x of breakevens) {
+    ctx.beginPath();
+    ctx.arc(toX(x), y0, 3, 0, Math.PI * 2);
+    ctx.fill();
   }
-  const mpEl = document.getElementById("payoff-max-profit");
-  const mlEl = document.getElementById("payoff-max-loss");
-  const beEl = document.getElementById("payoff-breakeven");
-  if (mpEl) mpEl.textContent = maxY > 5e6 ? "Unlimited" : fmtINR(Math.max(...ys));
-  if (mlEl) mlEl.textContent = minY < -5e6 ? "Unlimited" : fmtINR(Math.min(...ys));
-  if (beEl) beEl.textContent = breakevens.length ? breakevens.join(", ") : "--";
 }

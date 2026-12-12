@@ -237,6 +237,7 @@ class FyersClientService:
                 "high": float(c[2]),
                 "low": float(c[3]),
                 "close": float(c[4]),
+                "volume": float(c[5] or 0) if len(c) > 5 else 0,
             }
             for c in candles
             if len(c) >= 5

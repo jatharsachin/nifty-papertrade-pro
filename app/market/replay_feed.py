@@ -1,3 +1,4 @@
+from collections import deque
 import math
 import random
 import time
@@ -28,9 +29,54 @@ class ReplayMarketFeed:
         days_ahead = (3 - today.weekday()) % 7
         self.expiry: str = (today + timedelta(days=days_ahead)).isoformat()
 
+        self.history = deque(maxlen=720)
+        self.last_minute = 0
+
+    def start_session(self) -> None:
+        """Seed synthetic minute bars ending at the first replay quote."""
+        self.last_minute = int(time.time() // 60) * 60
+        self.history.clear()
+        close = self.spot_price
+        for i in range(1, 121):
+            opening = round_to_tick(close + random.gauss(0, 7))
+            high = max(opening, close) + abs(random.gauss(0, 4))
+            low = min(opening, close) - abs(random.gauss(0, 4))
+            self.history.appendleft([self.last_minute - i * 60, opening, high, low, close])
+            close = opening
+
+    def candles(self, symbol: str, resolution: str, tick: dict) -> list[dict]:
+        if not tick or resolution not in {"1", "3", "5", "15"}:
+            return []
+        seconds = int(resolution) * 60
+        bars = []
+        for ts, op, high, low, close in self.history:
+            bucket = ts - ts % seconds
+            if symbol != "NSE:NIFTY50-INDEX":
+                op, high, low, close = [self._premium(px, tick["strike"], tick["option_type"])
+                                        for px in (op, high, low, close)]
+                high, low = max(high, low), min(high, low)
+            if bars and bars[-1]["time"] == bucket:
+                bar = bars[-1]
+                bar.update(high=max(bar["high"], high), low=min(bar["low"], low), close=close)
+            else:
+                bars.append(dict(time=bucket, open=op, high=high, low=low, close=close))
+        return bars
+
+    @staticmethod
+    def _premium(spot: float, strike: int, kind: str) -> float:
+        iv = 0.14 + 0.5 * ((strike - spot) / spot) ** 2
+        return max(0.05, round_to_tick(black_scholes_price(spot, strike, 4 / 365, 0.065, iv, kind)))
+
     def next_snapshot(self) -> dict[str, Any]:
         step_scale = math.sqrt(max(1, self.speed))
         self.spot_price = round_to_tick(self.spot_price + random.gauss(0.0, 3.5 * step_scale))
+        minute = int(time.time() // 60) * 60
+        if not self.history or minute != self.history[-1][0]:
+            self.history.append([minute] + [self.spot_price] * 4)
+        bar = self.history[-1]
+        bar[2] = max(bar[2], self.spot_price)
+        bar[3] = min(bar[3], self.spot_price)
+        bar[4] = self.spot_price
         atm = get_atm_strike(self.spot_price, step=50)
         t_years = 4.0 / 365.0
         rows = []
@@ -55,8 +101,8 @@ class ReplayMarketFeed:
             ce_sym = format_nifty_option_symbol(self.expiry, strike, "CE")
             pe_sym = format_nifty_option_symbol(self.expiry, strike, "PE")
 
-            ce_ltp = max(0.05, round_to_tick(black_scholes_price(self.spot_price, strike, t_years, 0.065, iv, "CE")))
-            pe_ltp = max(0.05, round_to_tick(black_scholes_price(self.spot_price, strike, t_years, 0.065, iv, "PE")))
+            ce_ltp = self._premium(self.spot_price, strike, "CE")
+            pe_ltp = self._premium(self.spot_price, strike, "PE")
             g_ce = calculate_greeks(self.spot_price, strike, t_years, "CE", sigma=iv)
             g_pe = calculate_greeks(self.spot_price, strike, t_years, "PE", sigma=iv)
 

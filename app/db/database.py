@@ -72,6 +72,15 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         if settings.DATABASE_URL.startswith("sqlite"):
             migrations = [
+                ("users", "replay_owner_id", "INTEGER"),
+                ("risk_settings", "commodity_close", "VARCHAR(5) NOT NULL DEFAULT '23:15'"),
+                ("risk_settings", "currency_close", "VARCHAR(5) NOT NULL DEFAULT '16:45'"),
+                ("orders", "sl_price", "FLOAT"),
+                ("orders", "target_price", "FLOAT"),
+                ("orders", "tsl_offset", "FLOAT"),
+                ("orders", "scale_out_enabled", "BOOLEAN"),
+                ("positions", "entry_fees", "FLOAT NOT NULL DEFAULT 0"),
+                ("risk_settings", "reset_at", "DATETIME"),
                 ("orders", "oco_group_id", "VARCHAR(64)"),
                 ("positions", "scale_out_enabled", "BOOLEAN NOT NULL DEFAULT 0"),
                 ("positions", "scale_out_done", "BOOLEAN NOT NULL DEFAULT 0"),
@@ -89,3 +98,17 @@ async def init_db() -> None:
                 existing_cols = {row[1] for row in res.fetchall()}
                 if col not in existing_cols:
                     await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {col_def};"))
+
+        elif engine.dialect.name == "postgresql":
+            for statement in (
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS replay_owner_id INTEGER",
+                "ALTER TABLE risk_settings ADD COLUMN IF NOT EXISTS commodity_close VARCHAR(5) NOT NULL DEFAULT '23:15'",
+                "ALTER TABLE risk_settings ADD COLUMN IF NOT EXISTS currency_close VARCHAR(5) NOT NULL DEFAULT '16:45'",
+            ):
+                await conn.execute(text(statement))
+            for table in ("orders", "positions", "trade_history"):
+                if await conn.scalar(text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() "
+                    "AND table_name=:table AND column_name='strike' AND data_type='integer'"
+                ), {"table": table}):
+                    await conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN strike TYPE DOUBLE PRECISION"))

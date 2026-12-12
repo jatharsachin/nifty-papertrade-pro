@@ -1,11 +1,13 @@
 import asyncio
 import time
+import logging
 from datetime import datetime, timezone
+from html import escape
 from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user
@@ -16,27 +18,33 @@ from app.market.fyers_client import NIFTY_SPOT_SYMBOL, fyers_service
 from app.market.greeks import (
     calculate_greeks,
     calculate_pcr,
-    get_atm_strike,
     is_valid_price,
-    round_to_tick,
 )
 from app.market.replay_feed import ReplayMarketFeed
-from app.market.symbol_master import symbol_master
+from app.market.symbol_master import IST, Contract, symbol_master
+from app.market.history import HistoryRequest, Playback, fetch_day
+from app.trading.books import feed_changes, monitor
+from app.trading.order_engine import order_engine
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 TickListener = Callable[[dict[str, dict[str, Any]]], Awaitable[None]]
 
 
 class MarketFeedManager:
-    """Real-time Fyers API v3 Market Data Manager (Option Chain + FyersDataSocket).
-    Zero mock or simulated data.
-    """
+    """Fyers option chain and socket feeds, or an explicitly selected simulated replay."""
 
     def __init__(self) -> None:
         self.mode: str = "fyers"
         self.access_token: Optional[str] = None
         self.active_underlying: str = NIFTY_SPOT_SYMBOL
+        self.direct: Contract | None = None
+        self.history: Playback | None = None
+        self._history_task = None
+        self._history_lock = asyncio.Lock()
+        self._push_task = None
+        self._subscription_lock = asyncio.Lock()
         self.replay_feed = ReplayMarketFeed()
         self._replay_task: Optional[asyncio.Task] = None
         self.latest_ticks: dict[str, dict[str, Any]] = {}
@@ -61,7 +69,9 @@ class MarketFeedManager:
             "connected": False,
             "stale": True,
             "error": error or ("FYERS_APP_ID / FYERS_SECRET_ID not set in .env" if not fyers_service.is_configured() else "Fyers API not authenticated for today"),
-            "lot_size": settings.NIFTY_LOT_SIZE,
+            "underlying": self.active_underlying,
+            "query_symbol": self.active_underlying,
+            "lot_size": None,
             "expiry": "",
             "expiries": [],
             "atm_strike": None,
@@ -73,7 +83,8 @@ class MarketFeedManager:
         }
 
     def register_tick_listener(self, listener: TickListener) -> None:
-        self.tick_listeners.append(listener)
+        if listener not in self.tick_listeners:
+            self.tick_listeners.append(listener)
 
     def get_ltp(self, symbol: str) -> Optional[float]:
         tick = self.latest_ticks.get(symbol)
@@ -82,8 +93,23 @@ class MarketFeedManager:
         ltp = tick.get("ltp")
         return float(ltp) if is_valid_price(ltp) else None
 
+    def entry_price(self, symbol: str) -> Optional[float]:
+        """Only accept recent contract quotes for new orders."""
+        tick = self.latest_ticks.get(symbol) or {}
+        received = tick.get("received_at")
+        if self.mode == "history":
+            return self.get_ltp(symbol)
+        if (
+            received is None or not self.latest_snapshot.get("connected")
+            or time.time() - received > settings.STALE_TICK_THRESHOLD_SEC
+        ):
+            return None
+        return self.get_ltp(symbol)
+
     def is_stale(self) -> bool:
-        if not self.access_token or self.last_tick_ts <= 0:
+        if self.mode == "history":
+            return False
+        if (self.mode == "fyers" and not self.access_token) or self.last_tick_ts <= 0:
             return True
         return (time.time() - self.last_tick_ts) > settings.STALE_TICK_THRESHOLD_SEC
 
@@ -91,8 +117,8 @@ class MarketFeedManager:
         if self._running:
             return
         self._running = True
+        self._subscribed_symbols.update(await monitor.reload(False))
         self._loop = asyncio.get_running_loop()
-        await symbol_master.ensure_loaded()
 
         # Check if any user already has a valid Fyers token for today
         async with AsyncSessionLocal() as db:
@@ -106,6 +132,11 @@ class MarketFeedManager:
 
     async def stop(self) -> None:
         self._running = False
+        if self._push_task:
+            self._push_task.cancel()
+            await asyncio.gather(self._push_task, return_exceptions=True)
+        if self._replay_task or self.history:
+            await self.stop_replay()
         if self._chain_task:
             self._chain_task.cancel()
             try:
@@ -116,10 +147,15 @@ class MarketFeedManager:
         self._close_fyers_socket()
 
     async def activate_fyers(self, access_token: str) -> None:
+        await symbol_master.ensure_loaded()
         self.access_token = access_token
         self._last_error = None
-        await self._refresh_option_chain()
-        self._start_fyers_socket()
+        try:
+            await self._refresh_option_chain()
+        except Exception:
+            self.latest_snapshot = self._disconnected_snapshot("Fyers quotes unavailable. Retrying.")
+            await self._broadcast(self.latest_snapshot)
+        await asyncio.to_thread(self._start_fyers_socket)
 
     def _close_fyers_socket(self) -> None:
         if self._fyers_socket is not None:
@@ -133,12 +169,13 @@ class MarketFeedManager:
     def _start_fyers_socket(self) -> None:
         if not self.access_token or not fyers_service.is_configured():
             return
+        symbols = set(self._subscribed_symbols)
         self._close_fyers_socket()
+        self._subscribed_symbols.update(symbols)
         try:
             from fyers_apiv3.FyersWebsocket import data_ws
 
             full_token = f"{fyers_service.get_app_id()}:{self.access_token}"
-            symbols = list(self._subscribed_symbols) or [NIFTY_SPOT_SYMBOL]
 
             def on_message(message: dict[str, Any]) -> None:
                 if self._loop and self._running:
@@ -151,6 +188,7 @@ class MarketFeedManager:
                 pass
 
             def on_open() -> None:
+                symbols = list(self._subscribed_symbols) or [self.active_underlying]
                 if self._fyers_socket and symbols:
                     self._fyers_socket.subscribe(symbols=symbols, data_type="SymbolUpdate")
                     self._fyers_socket.keep_running()
@@ -173,18 +211,24 @@ class MarketFeedManager:
     async def _option_chain_loop(self) -> None:
         while self._running:
             try:
+                await asyncio.sleep(settings.OPTION_CHAIN_POLL_SEC)
                 if self.mode == "fyers" and self.access_token:
                     await self._refresh_option_chain()
-                await asyncio.sleep(settings.OPTION_CHAIN_POLL_SEC)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 self._last_error = str(exc)
-                await asyncio.sleep(settings.OPTION_CHAIN_POLL_SEC)
 
     async def _refresh_option_chain(self) -> None:
-        if not self.access_token:
+        if not self.access_token or self.mode != "fyers":
             return
+        await symbol_master.ensure_loaded()
+        if self.mode != "fyers":
+            return
+        if self.direct:
+            await self._refresh_direct()
+            return
+        selection = (self.active_underlying, self.selected_expiry_ts, self.access_token)
         query_sym = symbol_master.resolve_optionchain_symbol(self.active_underlying)
         resp = await asyncio.to_thread(
             fyers_service.fetch_option_chain_sync,
@@ -193,6 +237,8 @@ class MarketFeedManager:
             15,
             self.selected_expiry_ts,
         )
+        if self.direct or self.mode != "fyers" or selection != (self.active_underlying, self.selected_expiry_ts, self.access_token):
+            return
         if not isinstance(resp, dict) or resp.get("s") != "ok":
             msg = resp.get("message", "Failed to fetch Fyers option chain") if isinstance(resp, dict) else "Invalid Fyers response"
             self._last_error = msg
@@ -221,7 +267,7 @@ class MarketFeedManager:
         spot_chg = 0.0
         spot_chg_pct = 0.0
 
-        strikes_map: dict[int, dict[str, Any]] = {}
+        strikes_map: dict[float, dict[str, Any]] = {}
         new_symbols: set[str] = {query_sym}
 
         for item in raw_chain:
@@ -236,7 +282,7 @@ class MarketFeedManager:
                     spot_chg_pct = float(item.get("ltpchp") or 0.0)
                 continue
 
-            strike = int(item.get("strike_price") or 0)
+            strike = float(item.get("strike_price") or 0)
             if strike <= 0 or opt_type not in ("CE", "PE"):
                 continue
 
@@ -255,9 +301,11 @@ class MarketFeedManager:
                 "strike": strike,
                 "option_type": opt_type,
                 "expiry": active_expiry_date,
-                "ltp": round_to_tick(ltp) if ltp > 0 else 0.0,
-                "bid": round_to_tick(bid) if bid > 0 else 0.0,
-                "ask": round_to_tick(ask) if ask > 0 else 0.0,
+                "units": symbol_master.get_lot_size(sym),
+                "tick_size": symbol_master.get_tick_size(sym),
+                "ltp": symbol_master.price(sym, ltp) if ltp > 0 else 0.0,
+                "bid": symbol_master.price(sym, bid) if bid > 0 else 0.0,
+                "ask": symbol_master.price(sym, ask) if ask > 0 else 0.0,
                 "oi": oi,
                 "oi_change": oich,
                 "volume": vol,
@@ -267,20 +315,20 @@ class MarketFeedManager:
             spot_ltp = float(self.latest_ticks[query_sym].get("ltp") or 0.0)
 
         strike_vals = sorted(strikes_map.keys())
-        step = (strike_vals[1] - strike_vals[0]) if len(strike_vals) >= 2 else settings.NIFTY_STRIKE_STEP
-        atm = get_atm_strike(spot_ltp, step=step) if spot_ltp > 0 else 0
+        atm = min(strike_vals, key=lambda strike: abs(strike - spot_ltp)) if strike_vals and spot_ltp else 0
         t_years = self._estimate_t_years(active_expiry_date)
-        lot_size = symbol_master.get_lot_size(self.active_underlying)
+        lot_size = next((v["CE"]["units"] for v in strikes_map.values() if "CE" in v), settings.NIFTY_LOT_SIZE)
 
         total_ce_oi = 0
         total_pe_oi = 0
         chain_rows: list[dict[str, Any]] = []
+        live_quotes = self.latest_ticks.copy()
         valid_ticks: dict[str, dict[str, Any]] = {}
 
         if is_valid_price(spot_ltp):
             spot_tick = {
                 "symbol": query_sym,
-                "ltp": round_to_tick(spot_ltp),
+                "ltp": symbol_master.price(query_sym, spot_ltp),
                 "prev_close": spot_prev_close,
                 "change": round(spot_chg, 2),
                 "change_pct": round(spot_chg_pct, 2),
@@ -328,13 +376,20 @@ class MarketFeedManager:
             else None
         )
 
-        self.last_tick_ts = time.time()
+        # REST chains supply OI and discovery. Only exchange-timed quotes may trigger fills.
+        for symbol, tick in valid_ticks.items():
+            previous = live_quotes.get(symbol)
+            if previous and previous.get("received_at"):
+                for field in ("ltp", "bid", "ask", "received_at"):
+                    if field in previous:
+                        tick[field] = previous[field]
         self.latest_snapshot = {
             "timestamp": self.last_tick_ts,
             "mode": "fyers",
             "configured": True,
             "connected": True,
-            "stale": False,
+            "stale": self.is_stale(),
+            "stale_after": settings.STALE_TICK_THRESHOLD_SEC,
             "error": None,
             "underlying": self.active_underlying,
             "query_symbol": query_sym,
@@ -352,35 +407,82 @@ class MarketFeedManager:
             "chain": chain_rows,
         }
 
-        if new_symbols - self._subscribed_symbols:
-            added = list(new_symbols - self._subscribed_symbols)
-            self._subscribed_symbols.update(added)
-            if self._fyers_socket:
-                try:
-                    self._fyers_socket.subscribe(symbols=added, data_type="SymbolUpdate")
-                except Exception:
-                    pass
-
-        for listener in self.tick_listeners:
-            try:
-                await listener(valid_ticks)
-            except Exception:
-                pass
-
         await self._broadcast(self.latest_snapshot)
+        await self.subscribe(new_symbols)
+
+    async def subscribe(self, symbols):
+        async with self._subscription_lock:
+            await self._subscribe(symbols)
+
+    async def _subscribe(self, symbols):
+        added = set(symbols) - self._subscribed_symbols
+        if added and self._fyers_socket:
+            try:
+                await asyncio.to_thread(self._fyers_socket.subscribe, symbols=list(added), data_type="SymbolUpdate")
+            except Exception:
+                logger.warning("Subscription failed, will retry")
+                return
+        self._subscribed_symbols.update(added)
+
+    def direct_snapshot(self, item, tick):
+        return dict(self._disconnected_snapshot(), error=None, connected=bool(tick),
+                    underlying=item.symbol, query_symbol=item.symbol, mode=self.mode,
+                    direct=item.public(), lot_size=item.units, expiry=item.expiry, spot=tick,
+                    timestamp=time.time(), stale=self.is_stale(), stale_after=settings.STALE_TICK_THRESHOLD_SEC)
+
+    async def _refresh_direct(self):
+        item = self.direct
+        await self.subscribe({item.symbol})
+        if self.direct is not item or self.mode != "fyers":
+            return
+        cached = self.latest_ticks.get(item.symbol)
+        if cached and time.time() - cached.get("received_at", 0) <= settings.STALE_TICK_THRESHOLD_SEC:
+            self.last_tick_ts = cached["received_at"]
+            self.latest_snapshot = self.direct_snapshot(item, cached)
+            await self._broadcast(self.latest_snapshot)
+            return
+        model = fyers_service.get_model(self.access_token)
+        response = await asyncio.to_thread(model.quotes, data={"symbols": item.symbol})
+        if self.direct is not item or self.mode != "fyers":
+            return
+        values = next((d.get("v", {}) for d in response.get("d", []) if d.get("s") == "ok"), {})
+        if not is_valid_price(values.get("lp")):
+            return
+        message = dict(symbol=item.symbol, ltp=values["lp"], bid_price=values.get("bid"),
+                       ask_price=values.get("ask"), ch=values.get("ch"), chp=values.get("chp"),
+                       exch_feed_time=values.get("tt", 0))
+        if not self.latest_snapshot.get("spot"):
+            self.latest_snapshot = self.direct_snapshot(item, {"symbol": item.symbol, "ltp": values["lp"]})
+            self.latest_snapshot["stale"] = True
+            await self._broadcast(self.latest_snapshot)
+        await self._handle_ws_tick(message)
 
     async def _handle_ws_tick(self, msg: dict[str, Any]) -> None:
+        if self.mode != "fyers":
+            return
         sym = msg.get("symbol")
         ltp = msg.get("ltp")
         if not sym or not is_valid_price(ltp):
             return
-        ltp_val = round_to_tick(float(ltp))
+        timestamp = msg.get("exch_feed_time") or msg.get("last_traded_time")
+        try:
+            stamp = float(timestamp)
+            if stamp > 1e12:
+                stamp /= 1000
+        except (ValueError, TypeError):
+            return
+        if not -2 <= time.time() - stamp <= settings.STALE_TICK_THRESHOLD_SEC:
+            return
+        ltp_val = symbol_master.price(sym, float(ltp))
         existing = self.latest_ticks.get(sym, {"symbol": sym})
+        if stamp < existing.get("received_at", 0):
+            return
         existing["ltp"] = ltp_val
+        existing["received_at"] = stamp
         if is_valid_price(msg.get("bid_price")):
-            existing["bid"] = round_to_tick(float(msg["bid_price"]))
+            existing["bid"] = symbol_master.price(sym, float(msg["bid_price"]))
         if is_valid_price(msg.get("ask_price")):
-            existing["ask"] = round_to_tick(float(msg["ask_price"]))
+            existing["ask"] = symbol_master.price(sym, float(msg["ask_price"]))
         if msg.get("vol_traded_today") is not None:
             existing["volume"] = int(msg["vol_traded_today"])
         if msg.get("ch") is not None:
@@ -389,10 +491,15 @@ class MarketFeedManager:
             existing["change_pct"] = round(float(msg["chp"]), 2)
 
         self.latest_ticks[sym] = existing
-        self.last_tick_ts = time.time()
+        if self.direct and sym == self.direct.symbol:
+            self.latest_snapshot = self.direct_snapshot(self.direct, existing)
+        active = sym == self.latest_snapshot.get("query_symbol") or any(
+            sym in (r["CE"]["symbol"], r["PE"]["symbol"]) for r in self.latest_snapshot.get("chain", []))
+        if active:
+            self.last_tick_ts = stamp
 
         # Update snapshot in-place for instant UI streaming
-        if sym in (NIFTY_SPOT_SYMBOL, self.active_underlying, symbol_master.resolve_optionchain_symbol(self.active_underlying)) and self.latest_snapshot.get("spot"):
+        if sym in (self.active_underlying, symbol_master.resolve_optionchain_symbol(self.active_underlying)) and self.latest_snapshot.get("spot"):
             self.latest_snapshot["spot"]["ltp"] = ltp_val
             if "change" in existing:
                 self.latest_snapshot["spot"]["change"] = existing["change"]
@@ -407,16 +514,27 @@ class MarketFeedManager:
                     row["PE"]["ltp"] = ltp_val
                     break
 
+        atm = next((row for row in self.latest_snapshot.get("chain", []) if row["is_atm"]), None)
+        if atm:
+            self.latest_snapshot["atm_straddle"] = round(atm["CE"]["ltp"] + atm["PE"]["ltp"], 2)
         self.latest_snapshot["timestamp"] = self.last_tick_ts
-        self.latest_snapshot["stale"] = False
+        self.latest_snapshot["stale"] = self.is_stale()
 
         for listener in self.tick_listeners:
             try:
                 await listener({sym: existing})
             except Exception:
-                pass
+                logger.exception("Market tick processing failed")
 
-        await self._broadcast(self.latest_snapshot)
+        if active and self.mode == "fyers" and self.ws_clients:
+            if not self._push_task or self._push_task.done():
+                self._push_task = asyncio.create_task(self._push_live())
+
+    async def _push_live(self):
+        # Coalesce UI snapshots only. Alerts and execution still receive individual quotes.
+        await asyncio.sleep(0.08)
+        if self.mode == "fyers":
+            await self._broadcast(self.latest_snapshot)
 
     def _estimate_t_years(self, expiry_date_str: str) -> float:
         for fmt in ("%d-%m-%Y", "%Y-%m-%d"):
@@ -454,37 +572,125 @@ class MarketFeedManager:
         self.ws_clients.discard(ws)
 
     async def set_expiry(self, expiry_ts: str) -> str:
+        if self.mode != "fyers" or self.direct:
+            raise HTTPException(400, "Select a live chain to change expiry")
         self.selected_expiry_ts = expiry_ts
         if self.access_token:
             await self._refresh_option_chain()
         return self.selected_expiry_ts
 
-    async def set_underlying(self, underlying: str) -> dict[str, Any]:
+    async def set_underlying(self, underlying: str, direct=False):
+        await symbol_master.ensure_loaded()
+        if self.mode != "fyers":
+            raise HTTPException(409, "Stop playback to switch instruments.")
+        item = symbol_master.contracts.get(underlying)
+        if not item or (direct and item.option_type == "IDX"):
+            raise HTTPException(400, "Select a listed instrument")
+        self.direct = item if direct else None
         self.active_underlying = underlying
         self.selected_expiry_ts = ""
         self.expiries = []
-        if self.mode == "fyers" and self.access_token:
+        self.last_tick_ts = 0
+        self.latest_snapshot = self.direct_snapshot(item, None) if direct else dict(
+            self._disconnected_snapshot(), underlying=underlying, query_symbol=underlying)
+        await self._broadcast(self.latest_snapshot)
+        if self.access_token:
             await self._refresh_option_chain()
-            self._start_fyers_socket()
-        return {
-            "underlying": self.active_underlying,
-            "query_symbol": symbol_master.resolve_optionchain_symbol(self.active_underlying),
-            "lot_size": symbol_master.get_lot_size(self.active_underlying),
-        }
+        return {"underlying": underlying, "query_symbol": underlying, "lot_size": item.units}
+
+    async def require_flat(self):
+        from sqlalchemy import select
+        from app.db.models import Order, Position
+
+        async with AsyncSessionLocal() as db:
+            account = User.replay_owner_id.is_(None) if self.mode == "fyers" else User.replay_owner_id.is_not(None)
+            if (await db.scalar(select(Position.id).join(User).where(account, Position.is_open.is_(True)).limit(1))
+                    or await db.scalar(select(Order.id).join(User).where(account, Order.status == "OPEN").limit(1))):
+                raise HTTPException(409, "Exit open positions and cancel pending orders before changing feeds.")
+
+    async def _set_mode(self, mode):
+        self.mode = mode
+        self.latest_ticks.clear()
+        self.last_tick_ts = 0
+        order_engine.practice = mode != "fyers"
+        order_engine.simulated = mode == "replay"
+        order_engine._pending_prices.clear()
+        watch = await monitor.reload(order_engine.practice)
+        if not order_engine.practice:
+            await self.subscribe(watch)
+
+    async def start_history(self, playback):
+        if self.mode != "fyers":
+            raise HTTPException(409, "Stop the previous replay first")
+        await self._set_mode("history")
+        self.history = playback
+        await self._show_bar()
+
+        async def play():
+            while self.history is playback:
+                if playback.paused:
+                    await asyncio.sleep(0.1)
+                    continue
+                await asyncio.sleep(1 / playback.speed)
+                async with self._history_lock:
+                    if not playback.paused and playback.advance():
+                        await self._show_bar()
+
+        self._history_task = asyncio.create_task(play())
+        return self.latest_snapshot
+
+    async def _show_bar(self):
+        playback = self.history
+        state = playback.state()
+        item = playback.contract
+        bar = state["bar"]
+        start = playback.bars[0]["open"]
+        tick = dict(symbol=item.symbol, ltp=bar["close"], received_at=time.time(), volume=bar["volume"],
+                    change=bar["close"] - start, change_pct=100 * (bar["close"] - start) / start)
+        self.latest_ticks = {item.symbol: tick}
+        self.latest_snapshot = dict(self.direct_snapshot(item, tick), timestamp=bar["time"], history=state)
+        for listener in self.tick_listeners:
+            await listener(self.latest_ticks)
+        await self._broadcast(self.latest_snapshot)
+
+    async def control_history(self, action, speed):
+        async with self._history_lock:
+            history = self.history
+            if not history:
+                raise HTTPException(409, "No historical replay running")
+            history.speed = speed
+            history.paused = action != "play" or history.index + 1 >= len(history.bars)
+            if action == "step" and history.advance():
+                await self._show_bar()
+            else:
+                self.latest_snapshot["history"] = history.state()
+                await self._broadcast(self.latest_snapshot)
+            return self.latest_snapshot
 
     async def start_replay(self, speed: int = 1) -> dict[str, Any]:
-        self.mode = "replay"
+        if self.history:
+            raise HTTPException(409, "Stop historical playback first")
+        if self.mode != "replay":
+            await self._set_mode("replay")
+            self.replay_feed.start_session()
+            self.latest_ticks.clear()
+            self.last_tick_ts = 0
+            self.latest_snapshot = dict(self._disconnected_snapshot(), mode="replay", underlying=NIFTY_SPOT_SYMBOL, query_symbol=NIFTY_SPOT_SYMBOL)
         self.replay_feed.speed = max(1, min(10, speed))
+        self.latest_snapshot["speed"] = self.replay_feed.speed
         if self._replay_task and not self._replay_task.done():
             return {"mode": "replay", "speed": self.replay_feed.speed}
 
         async def _replay_loop() -> None:
             while self._running and self.mode == "replay":
                 snap = self.replay_feed.next_snapshot()
+                snap["speed"] = self.replay_feed.speed
                 ticks = snap.pop("ticks", {})
+                self.latest_ticks.clear()
                 valid_ticks = {}
                 for s, t in ticks.items():
                     if is_valid_price(t.get("ltp")):
+                        t["received_at"] = snap["timestamp"]
                         self.latest_ticks[s] = t
                         valid_ticks[s] = t
                 self.last_tick_ts = time.time()
@@ -493,7 +699,7 @@ class MarketFeedManager:
                     try:
                         await listener(valid_ticks)
                     except Exception:
-                        pass
+                        logger.exception("Market tick processing failed")
                 await self._broadcast(snap)
                 await asyncio.sleep(max(0.1, 1.0 / self.replay_feed.speed))
 
@@ -501,7 +707,10 @@ class MarketFeedManager:
         return {"mode": "replay", "speed": self.replay_feed.speed}
 
     async def stop_replay(self) -> dict[str, Any]:
-        self.mode = "fyers"
+        if self._history_task:
+            self._history_task.cancel()
+            await asyncio.gather(self._history_task, return_exceptions=True)
+            self.history = self._history_task = None
         if self._replay_task:
             self._replay_task.cancel()
             try:
@@ -509,11 +718,12 @@ class MarketFeedManager:
             except asyncio.CancelledError:
                 pass
             self._replay_task = None
-        if self.access_token:
+        await self._set_mode("fyers")
+        self.latest_snapshot = self.direct_snapshot(self.direct, None) if self.direct else dict(
+            self._disconnected_snapshot(), underlying=self.active_underlying, query_symbol=self.active_underlying)
+        await self._broadcast(self.latest_snapshot)
+        if self.access_token and self._running:
             await self._refresh_option_chain()
-        else:
-            self.latest_snapshot = self._disconnected_snapshot()
-            await self._broadcast(self.latest_snapshot)
         return {"mode": "fyers"}
 
 
@@ -528,16 +738,54 @@ class ExpiryRequest(BaseModel):
 
 class UnderlyingRequest(BaseModel):
     underlying: str
+    direct: bool = False
 
 
 @router.get("/instruments")
 async def list_instruments(
     q: str = Query(default=""),
     segment: str = Query(default="ALL"),
+    kind: str = Query(default="ALL"),
     current_user: User = Depends(get_current_user),
 ):
     await symbol_master.ensure_loaded()
-    return {"items": symbol_master.search(q, segment=segment, limit=60)}
+    items = await asyncio.to_thread(symbol_master.search, q, segment, 80, kind)
+    return {"items": items, "segments": symbol_master.status, "count": len(symbol_master.contracts)}
+
+
+@router.post("/history/start")
+async def start_history(body: HistoryRequest, current_user: User = Depends(get_current_user)):
+    await symbol_master.ensure_loaded()
+    item = symbol_master.contracts.get(body.symbol)
+    if not item or item.option_type == "IDX":
+        raise HTTPException(400, "Choose a listed share or derivative contract")
+    if body.day > datetime.now(IST).date() or (item.expiry and item.expiry < body.day.isoformat()):
+        raise HTTPException(400, "Choose a date when the contract traded")
+    candles = body.candles
+    if candles is None:
+        if not market_manager.access_token:
+            raise HTTPException(400, "Connect FYERS for historical data or select a CSV file.")
+        model = fyers_service.get_model(market_manager.access_token)
+        try:
+            candles = await asyncio.to_thread(fetch_day, model, item.symbol, body.day)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(502, "FYERS history request failed. Retry or import a CSV.") from exc
+    playback = Playback(item, body.day, candles, "CSV" if body.candles else "FYERS")
+    async with feed_changes:
+        await market_manager.require_flat()
+        return await market_manager.start_history(playback)
+
+
+class PlaybackControl(BaseModel):
+    action: str = Field(pattern="^(play|pause|step)$")
+    speed: int = Field(default=1, ge=1, le=10)
+
+
+@router.post("/history/control")
+async def control_history(body: PlaybackControl, current_user: User = Depends(get_current_user)):
+    return await market_manager.control_history(body.action, body.speed)
 
 
 class ReplayStartRequest(BaseModel):
@@ -549,12 +797,17 @@ async def api_start_replay(
     body: ReplayStartRequest = ReplayStartRequest(),
     current_user: User = Depends(get_current_user),
 ):
-    return await market_manager.start_replay(body.speed)
+    async with feed_changes:
+        if market_manager.mode == "fyers":
+            await market_manager.require_flat()
+        return await market_manager.start_replay(body.speed)
 
 
 @router.post("/replay/stop")
 async def api_stop_replay(current_user: User = Depends(get_current_user)):
-    return await market_manager.stop_replay()
+    async with feed_changes:
+        await market_manager.require_flat()
+        return await market_manager.stop_replay()
 
 
 @router.post("/underlying")
@@ -562,7 +815,7 @@ async def change_underlying(
     body: UnderlyingRequest,
     current_user: User = Depends(get_current_user),
 ):
-    return await market_manager.set_underlying(body.underlying.strip())
+    return await market_manager.set_underlying(body.underlying.strip(), body.direct)
 
 
 class FyersConfigRequest(BaseModel):
@@ -603,6 +856,12 @@ async def get_candles(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if market_manager.history:
+        return {"candles": market_manager.history.candles(symbol, resolution), "connected": True,
+                "history_time": market_manager.history.state()["bar"]["time"]}
+    if market_manager.mode == "replay":
+        candles = market_manager.replay_feed.candles(symbol, resolution, market_manager.latest_ticks.get(symbol))
+        return {"symbol": symbol, "resolution": resolution, "candles": candles, "connected": True}
     token = await fyers_service.get_active_access_token(db, current_user.id) or market_manager.access_token
     if not token:
         return {"symbol": symbol, "resolution": resolution, "candles": [], "connected": False}
@@ -657,7 +916,7 @@ async def fyers_callback(
 
     res = await fyers_service.exchange_auth_code(db, user_id, token_code)
     if not res.get("ok"):
-        return HTMLResponse(f"<h3>Fyers Token Exchange Failed: {res.get('error')}</h3>", status_code=400)
+        return HTMLResponse(f"<h3>Fyers Token Exchange Failed: {escape(str(res.get('error')))}</h3>", status_code=400)
 
     await market_manager.activate_fyers(res["access_token"])
     return HTMLResponse(

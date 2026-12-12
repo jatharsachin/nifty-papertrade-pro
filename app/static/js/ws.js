@@ -7,7 +7,7 @@ export class MarketWebSocket {
     this._latestSnapshot = null;
     this._renderScheduled = false;
     this._lastRenderTs = 0;
-    this._throttleMs = 250;
+    this._throttleMs = 105;
   }
 
   connect() {
@@ -24,6 +24,11 @@ export class MarketWebSocket {
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "market_snapshot" && msg.data) {
+          if (msg.data.history) {
+            this._latestSnapshot = null;
+            this.onSnapshot(msg.data);
+            return;
+          }
           this._latestSnapshot = msg.data;
           this._scheduleRender();
         }
@@ -33,6 +38,7 @@ export class MarketWebSocket {
     };
 
     this.ws.onclose = (evt) => {
+      this._latestSnapshot = null;
       this.onStatusChange?.(false);
       if (evt.code === 1008) {
         window.location.href = "/login";

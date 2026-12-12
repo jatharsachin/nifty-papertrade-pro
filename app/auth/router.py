@@ -58,12 +58,14 @@ async def register(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    if len(body.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=422, detail="Password exceeds the 72-byte limit")
     existing = await db.execute(
         select(User).where(
             or_(User.username == body.username, User.email == body.email.lower())
         )
     )
-    if existing.scalar_one_or_none():
+    if existing.scalars().first():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Username or email already registered",
@@ -124,8 +126,8 @@ async def login(
             or_(User.username == ident, User.email == ident.lower())
         )
     )
-    user = result.scalar_one_or_none()
-    if not user or not verify_password(body.password, user.password_hash):
+    user = result.scalars().first()
+    if not user or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",

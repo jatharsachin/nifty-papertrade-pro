@@ -1,3 +1,12 @@
+Option Explicit
+Dim fso, shell, folder, result
+Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
-shell.Run "powershell -NoProfile -WindowStyle Hidden -Command ""Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }""", 0, True
-MsgBox "NIFTY PaperTrade Pro background server stopped.", vbInformation, "NIFTY PaperTrade Pro"
+folder = fso.GetParentFolderName(WScript.ScriptFullName)
+shell.CurrentDirectory = folder
+result = shell.Run("powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & folder & "\start.ps1"" -Stop", 0, True)
+If result <> 0 Then
+    MsgBox "Cannot verify or stop the PaperTrade server. No other application was stopped.", vbExclamation, "PaperTrade Pro"
+Else
+    MsgBox "PaperTrade server is stopped.", vbInformation, "PaperTrade Pro"
+End If

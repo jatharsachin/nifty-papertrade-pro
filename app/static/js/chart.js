@@ -1,6 +1,9 @@
-import { apiFetch, loadPrefs, savePref } from "./api.js";
+import {fmtPrice} from "./api.js";
+import { apiFetch, loadPrefs, savePref, syncOptions } from "./api.js";
 
 export const SPOT_SYMBOL = "NSE:NIFTY50-INDEX";
+
+const istTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
 
 export class ChartInstance {
   constructor({ containerId, symbolLabelId, ltpLabelId, countdownId, defaultSymbol, onDrawUsed }) {
@@ -31,14 +34,15 @@ export class ChartInstance {
   init() {
     if (!this.container || typeof window.LightweightCharts === "undefined") return;
     this.chart = window.LightweightCharts.createChart(this.container, {
-      layout: { background: { color: "#0e0f13" }, textColor: "#a1a1aa" },
+      layout: { background: { color: "#0f121b" }, textColor: "#9ca6bf" },
+      localization: { timeFormatter: (time) => istTime.format(time * 1000) },
       grid: {
         vertLines: { color: "rgba(255,255,255,0.04)" },
         horzLines: { color: "rgba(255,255,255,0.04)" },
       },
       crosshair: { mode: 0 },
       rightPriceScale: { borderColor: "rgba(255,255,255,0.12)" },
-      timeScale: { borderColor: "rgba(255,255,255,0.12)", timeVisible: true, secondsVisible: true },
+      timeScale: { borderColor: "rgba(255,255,255,0.12)", timeVisible: true, secondsVisible: false, tickMarkFormatter: (time) => istTime.format(time * 1000) },
     });
 
     this.series = this.chart.addCandlestickSeries({
@@ -62,7 +66,7 @@ export class ChartInstance {
 
       if (this.drawMode === "hline") {
         const line = this.series.createPriceLine({
-          price: Number(price.toFixed(2)),
+          price: Number(price.toFixed(this.precision ?? 2)),
           color: "#3b82f6",
           lineWidth: 1.5,
           lineStyle: 2,
@@ -73,9 +77,9 @@ export class ChartInstance {
         this.onDrawUsed?.();
       } else if (this.drawMode === "trend") {
         if (!this.trendStart) {
-          this.trendStart = { time: param.time, value: Number(price.toFixed(2)) };
+          this.trendStart = { time: param.time, value: Number(price.toFixed(this.precision ?? 2)) };
         } else {
-          const endPt = { time: param.time, value: Number(price.toFixed(2)) };
+          const endPt = { time: param.time, value: Number(price.toFixed(this.precision ?? 2)) };
           const pts = [this.trendStart, endPt].sort((a, b) => a.time - b.time);
           if (pts[0].time !== pts[1].time) {
             const ts = this.chart.addLineSeries({
@@ -93,7 +97,7 @@ export class ChartInstance {
       }
     });
 
-    this.loadSymbol(this.activeSymbol);
+    // Wait for the market snapshot before requesting history.
   }
 
   setDrawMode(mode) {
@@ -119,7 +123,7 @@ export class ChartInstance {
       let ema = this.candles[0].close;
       return this.candles.map((c, idx) => {
         ema = idx === 0 ? c.close : c.close * k + ema * (1 - k);
-        return { time: c.time, value: Number(ema.toFixed(2)) };
+        return { time: c.time, value: Number(ema.toFixed(this.precision ?? 2)) };
       });
     };
 
@@ -129,7 +133,8 @@ export class ChartInstance {
       priceLineVisible: false,
       lastValueVisible: false,
     });
-    this.emaSeries = this.chart.addLineSeries({
+    this.emaSeries.setData(calcEma(9));
+    this.ema21Series = this.chart.addLineSeries({
       color: "#ec4899",
       lineWidth: 1.5,
       priceLineVisible: false,
@@ -152,7 +157,7 @@ export class ChartInstance {
       const vol = c.volume || 1;
       cumPv += typical * vol;
       cumV += vol;
-      return { time: c.time, value: Number((cumPv / cumV).toFixed(2)) };
+      return { time: c.time, value: Number((cumPv / cumV).toFixed(this.precision ?? 2)) };
     });
     this.vwapSeries = this.chart.addLineSeries({
       color: "#a855f7",
@@ -191,7 +196,7 @@ export class ChartInstance {
       lowerBand = i === 0 || basicLower > lowerBand || prevC < lowerBand ? basicLower : lowerBand;
       if (inUptrend && c.close < lowerBand) inUptrend = false;
       else if (!inUptrend && c.close > upperBand) inUptrend = true;
-      data.push({ time: c.time, value: Number((inUptrend ? lowerBand : upperBand).toFixed(2)) });
+      data.push({ time: c.time, value: Number((inUptrend ? lowerBand : upperBand).toFixed(this.precision ?? 2)) });
     }
     this.stSeries = this.chart.addLineSeries({
       color: "#14b8a6",
@@ -215,29 +220,58 @@ export class ChartInstance {
   }
 
   async loadSymbol(symbol, resolution) {
+    if (!symbol || !this.series) return;
+    const request = this.request = (this.request || 0) + 1;
+    if (symbol !== this.activeSymbol || resolution !== this.resolution) this.clearDrawings();
     if (resolution) this.resolution = resolution;
     this.activeSymbol = symbol;
+    this.candles = [];
+    this.lastBar = null;
+    this.historyStamp = null;
+    this.ltpLabel.textContent = "—";
+    this.series.setData([]);
+    this.refreshIndicators();
     if (this.symbolLabel) this.symbolLabel.textContent = symbol;
     try {
       const data = await apiFetch(
         `/api/market/candles?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(this.resolution)}`
       );
-      if (this.series && Array.isArray(data.candles)) {
+      if (request !== this.request) return;
+      if (data.history_time && (!this.historyStamp || this.historyStamp <= data.history_time)) {
+        this.historyStamp = data.history_time;
+        this.lastBar = null;
+      }
+      if (Array.isArray(data.candles) && data.candles.length) {
+        const recent = this.lastBar;
         this.candles = data.candles;
+        const end = this.candles.at(-1);
+        if (recent && recent.time > end.time) this.candles.push(recent);
+        else if (recent && recent.time === end.time) {
+          end.high = Math.max(end.high, recent.high);
+          end.low = Math.min(end.low, recent.low);
+          end.close = recent.close;
+        }
         this.series.setData(this.candles);
+        this.ltpLabel.textContent = fmtPrice(this.candles.at(-1).close);
         this.lastBar = this.candles.length > 0 ? { ...this.candles[this.candles.length - 1] } : null;
-        this.toggleEma(this.emaEnabled);
-        this.toggleVwap(this.vwapEnabled);
-        this.toggleSupertrend(this.stEnabled);
+        this.refreshIndicators();
         this.chart?.timeScale().fitContent();
       }
-    } catch {}
+    } catch (err) {
+      if (request === this.request) console.warn("Chart history unavailable", err.message);
+    }
+  }
+
+  refreshIndicators() {
+    this.toggleEma(this.emaEnabled);
+    this.toggleVwap(this.vwapEnabled);
+    this.toggleSupertrend(this.stEnabled);
   }
 
   onSnapshot(snap, spotSym = SPOT_SYMBOL) {
     if (!this.series || !snap) return;
     let ltp = null;
-    if ((this.activeSymbol === SPOT_SYMBOL || this.activeSymbol === spotSym) && snap.spot) {
+    if (this.activeSymbol === spotSym && snap.spot) {
       ltp = snap.spot.ltp;
     } else if (Array.isArray(snap.chain)) {
       for (const row of snap.chain) {
@@ -247,19 +281,38 @@ export class ChartInstance {
     }
     if (ltp != null && ltp > 0) {
       const px = Number(ltp);
-      if (this.ltpLabel) this.ltpLabel.textContent = px.toFixed(2);
+      if (this.ltpLabel) this.ltpLabel.textContent = fmtPrice(px);
       const barSec = Number(this.resolution || 1) * 60;
-      const nowSec = Math.floor(Date.now() / 1000);
+      const nowSec = Math.floor(snap.timestamp || Date.now() / 1000);
       const bucket = nowSec - (nowSec % barSec);
 
+      if (snap.history) {
+        const bar = snap.history.bar;
+        if (this.historyStamp >= bar.time) return;
+        this.historyStamp = bar.time;
+        if (this.lastBar?.time === bucket) {
+          this.lastBar.high = Math.max(this.lastBar.high,bar.high);
+          this.lastBar.low = Math.min(this.lastBar.low,bar.low);
+          this.lastBar.volume = (this.lastBar.volume || 0) + bar.volume;
+          this.lastBar.close = bar.close;
+          this.candles[this.candles.length - 1] = this.lastBar;
+        } else {
+          this.lastBar = {...bar,time:bucket};
+          this.candles.push(this.lastBar);
+        }
+        this.series.update(this.lastBar);
+        this.refreshIndicators();
+        if (this.candles.length < 36) this.chart.timeScale().fitContent();
+        return;
+      }
       if (this.lastBar && bucket === this.lastBar.time) {
         this.lastBar = {
-          time: bucket,
-          open: this.lastBar.open,
+          ...this.lastBar,
           high: Math.max(this.lastBar.high, px),
           low: Math.min(this.lastBar.low, px),
           close: px,
         };
+        this.candles[this.candles.length - 1] = this.lastBar;
         this.series.update(this.lastBar);
       } else if (!this.lastBar || bucket > this.lastBar.time) {
         const openPx = this.lastBar ? this.lastBar.close : px;
@@ -272,6 +325,7 @@ export class ChartInstance {
         };
         this.candles.push(this.lastBar);
         this.series.update(this.lastBar);
+        this.refreshIndicators();
       }
     }
   }
@@ -285,7 +339,7 @@ export class ChartController {
     this.emaEnabled = Boolean(prefs.emaEnabled);
     this.vwapEnabled = Boolean(prefs.vwapEnabled);
     this.stEnabled = Boolean(prefs.stEnabled);
-    this.layoutMode = prefs.layoutMode || "3x"; // "1x" | "2x" | "3x"
+    this.layoutMode = prefs.layoutMode || (window.innerWidth < 710 ? "1x" : "3x"); // "1x" | "2x" | "3x"
 
     const resetDraw = () => this.setDrawMode(null);
     this.primary = new ChartInstance({
@@ -342,6 +396,8 @@ export class ChartController {
         ? "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-600 text-white"
         : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
     });
+    if (this.vwapEnabled) document.getElementById("tool-vwap").classList.add("bg-purple-500/20", "text-purple-300");
+    if (this.stEnabled) document.getElementById("tool-st").classList.add("bg-teal-500/20", "text-teal-300");
     const emaBtn = document.getElementById("tool-ema");
     if (emaBtn && this.emaEnabled) {
       emaBtn.classList.add("bg-amber-500/20", "text-amber-300");
@@ -352,9 +408,9 @@ export class ChartController {
 
   _bindToolbar() {
     document.getElementById("btn-chart-spot")?.addEventListener("click", () => {
-      this.primary.loadSymbol(SPOT_SYMBOL, this.resolution);
+      this.primary.loadSymbol(this.spotSymbol || SPOT_SYMBOL, this.resolution);
       const sel = document.getElementById("chart-symbol-select");
-      if (sel) sel.value = SPOT_SYMBOL;
+      if (sel) sel.value = this.spotSymbol || SPOT_SYMBOL;
     });
 
     document.getElementById("chart-symbol-select")?.addEventListener("change", (e) => {
@@ -372,6 +428,7 @@ export class ChartController {
           : "tf-btn px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
       });
       this.primary.loadSymbol(this.primary.activeSymbol, this.resolution);
+      if (this.snapshot?.direct) return;
       if (this.layoutMode !== "1x") this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
       if (this.layoutMode === "3x") this.tertiary.loadSymbol(this.tertiary.activeSymbol, this.resolution);
     });
@@ -430,10 +487,6 @@ export class ChartController {
     const pane2 = document.getElementById("chart-pane-2");
     const pane3 = document.getElementById("chart-pane-3");
     const grid = document.getElementById("charts-grid");
-    const c1 = document.getElementById("tv-chart-1");
-    const c2 = document.getElementById("tv-chart-2");
-    const c3 = document.getElementById("tv-chart-3");
-
     rightCol?.classList.toggle("hidden", mode === "1x");
     pane2?.classList.toggle("hidden", mode === "1x");
     pane3?.classList.toggle("hidden", mode !== "3x");
@@ -446,10 +499,6 @@ export class ChartController {
     if (leftCol) {
       leftCol.className = mode === "1x" ? "flex flex-col" : "lg:col-span-7 flex flex-col";
     }
-    if (c1) c1.style.height = mode === "3x" ? "508px" : "460px";
-    if (c2) c2.style.height = mode === "3x" ? "238px" : "460px";
-    if (c3) c3.style.height = "238px";
-
     const btns = {
       "1x": document.getElementById("btn-layout-1x"),
       "2x": document.getElementById("btn-layout-2x"),
@@ -462,8 +511,7 @@ export class ChartController {
         : "px-2.5 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
     }
 
-    if (mode !== "1x") this.secondary.loadSymbol(this.secondary.activeSymbol, this.resolution);
-    if (mode === "3x") this.tertiary.loadSymbol(this.tertiary.activeSymbol, this.resolution);
+    if (this.snapshot) this.onSnapshot(this.snapshot, this.ceLeg, this.peLeg);
 
     requestAnimationFrame(() => {
       this.primary.chart?.timeScale().fitContent();
@@ -490,6 +538,10 @@ export class ChartController {
 
   _updateCountdown() {
     if (!this.countdownLabel) return;
+    if (!this.snapshot?.connected || this.snapshot.stale) {
+      this.countdownLabel.textContent = "—";
+      return;
+    }
     const barSec = Number(this.resolution || 1) * 60;
     const nowSec = Math.floor(Date.now() / 1000);
     const rem = barSec - (nowSec % barSec);
@@ -501,7 +553,7 @@ export class ChartController {
   loadSymbol(symbol) {
     const sel = document.getElementById("chart-symbol-select");
     if (sel) sel.value = symbol;
-    if (this.layoutMode !== "1x" && symbol !== SPOT_SYMBOL) {
+    if (this.layoutMode !== "1x" && symbol !== this.spotSymbol) {
       if (symbol.endsWith("PE") && this.layoutMode === "3x") {
         savePref("chart3Symbol", symbol);
         this.tertiary.loadSymbol(symbol, this.resolution);
@@ -516,30 +568,46 @@ export class ChartController {
   }
 
   onSnapshot(snap, ceLeg = null, peLeg = null) {
-    const spotSym = snap?.query_symbol || SPOT_SYMBOL;
+    const prevBar = this.snapshot?.history?.number;
+    if (snap.history && prevBar && (snap.history.number < prevBar || snap.history.number > prevBar + 1)) {
+      this.source = null;
+    }
+    this.snapshot = snap;
+    this.ceLeg = ceLeg;
+    this.peLeg = peLeg;
+    const spot = this.spotSymbol = snap.query_symbol || SPOT_SYMBOL;
     const sel = document.getElementById("chart-symbol-select");
-    if (sel && snap?.connected && Array.isArray(snap.chain) && sel.options.length <= 1) {
-      const opts = [`<option value="${spotSym}">${snap.underlying || "Spot"}</option>`];
-      for (const r of snap.chain) {
-        if (r.CE?.symbol) opts.push(`<option value="${r.CE.symbol}">${r.strike} CE</option>`);
-        if (r.PE?.symbol) opts.push(`<option value="${r.PE.symbol}">${r.strike} PE</option>`);
+    const opts = [[spot, spot === SPOT_SYMBOL ? "NIFTY 50" : spot]];
+    for (const row of snap.chain || []) {
+      for (const type of ["CE", "PE"]) {
+        if (row[type]) opts.push([row[type].symbol, `${row.strike} ${type}`]);
       }
-      sel.innerHTML = opts.join("");
-      sel.value = this.layoutMode !== "1x" ? this.secondary.activeSymbol : this.primary.activeSymbol;
     }
-
-    this.primary.onSnapshot(snap, spotSym);
-    if (this.layoutMode !== "1x") {
-      if (ceLeg?.symbol && this.secondary.activeSymbol === SPOT_SYMBOL) {
-        this.secondary.loadSymbol(ceLeg.symbol, this.resolution);
+    const symbols = new Set(opts.map(([symbol]) => symbol));
+    syncOptions(sel, opts, symbols.has(sel.value) ? sel.value : spot);
+    if (!snap.connected) {
+      this.source = null;
+      return;
+    }
+    if (snap.stale) return;
+    const source = `${spot}:${snap.mode}:${snap.expiry}`;
+    const update = (pane, fallback) => {
+      const reset = pane.source !== source;
+      const symbol = reset || !symbols.has(pane.activeSymbol) ? fallback : pane.activeSymbol;
+      if (reset || symbol !== pane.activeSymbol || pane.resolution !== this.resolution) {
+        const tick = snap.direct?.tick_size || snap.chain.flatMap(r => [r.CE,r.PE]).find(l => l?.symbol === symbol)?.tick_size || 0.01;
+        pane.precision = Math.max(2,(String(tick).split(".")[1] || "").length);
+        pane.series?.applyOptions({priceFormat:{type:"price",precision:pane.precision,minMove:tick}});
+        pane.source = source;
+        pane.loadSymbol(symbol, this.resolution);
       }
-      this.secondary.onSnapshot(snap, spotSym);
-    }
-    if (this.layoutMode === "3x") {
-      if (peLeg?.symbol && this.tertiary.activeSymbol === SPOT_SYMBOL) {
-        this.tertiary.loadSymbol(peLeg.symbol, this.resolution);
-      }
-      this.tertiary.onSnapshot(snap, spotSym);
-    }
+      pane.onSnapshot(snap, spot);
+    };
+    if (!this.source) this.primary.source = this.secondary.source = this.tertiary.source = null;
+    this.source = source;
+    update(this.primary, spot);
+    if (snap.direct) return;
+    if (this.layoutMode !== "1x") update(this.secondary, ceLeg?.symbol || spot);
+    if (this.layoutMode === "3x") update(this.tertiary, peLeg?.symbol || spot);
   }
 }

@@ -1,4 +1,4 @@
-import { apiFetch, fmtINR, showToast } from "./api.js";
+import { apiFetch, fmtPrice, fmtINR, showToast, syncOptions } from "./api.js";
 
 export class OrderPanelController {
   constructor({ onOrderPlaced }) {
@@ -27,6 +27,11 @@ export class OrderPanelController {
     this.estMargin = document.getElementById("ord-est-margin");
     this.submitBtn = document.getElementById("btn-submit-order");
 
+    this.contracts = document.getElementById("order-contract");
+    this.contracts.addEventListener("change", () => {
+      const leg = this.legs.find((item) => item.symbol === this.contracts.value);
+      if (leg) this.selectContract(leg);
+    });
     this._bindEvents();
   }
 
@@ -40,7 +45,7 @@ export class OrderPanelController {
       this._updateQtyAndMargin();
     });
     document.getElementById("btn-lots-inc")?.addEventListener("click", () => {
-      const v = Math.min(200, Number(this.lotsInput.value || 1) + 1);
+      const v = Math.min(Number(this.lotsInput.max), Number(this.lotsInput.value || 1) + 1);
       this.lotsInput.value = v;
       this._updateQtyAndMargin();
     });
@@ -79,6 +84,7 @@ export class OrderPanelController {
 
   _updateOrderTypeFields() {
     const t = this.ordType.value;
+    this._updateQtyAndMargin();
     if (t === "MARKET") {
       this.priceRow.classList.add("hidden");
       return;
@@ -90,39 +96,45 @@ export class OrderPanelController {
   }
 
   selectContract(contract) {
+    if (contract.symbol !== this.selected?.symbol) {
+      this.attachSl.value = this.attachTgt.value = this.attachTsl.value = this.trailInput.value = "";
+    }
     this.selected = contract;
+    this.lotSize = contract.units || this.lotSize;
+    const share = contract.option_type === "EQ";
+    this.lotsInput.max = share ? 1000000 : 200;
+    if (Number(this.lotsInput.value) > Number(this.lotsInput.max)) this.lotsInput.value = 1;
+    document.getElementById("lot-label").textContent = share && this.lotSize === 1 ? "Shares" : "Lots";
+    for (const field of [this.priceInput,this.trigInput,this.trailInput,this.attachSl,this.attachTgt,this.attachTsl]) {
+      field.step = contract.tick_size || 0.05;
+      field.min = field.step;
+    }
+    this.contracts.value = contract.symbol;
     if (contract.side) this.setSide(contract.side);
-    this.symDisplay.textContent = `NIFTY ${contract.strike} ${contract.option_type} (${contract.expiry})`;
-    this.ltpDisplay.textContent = Number(contract.ltp).toFixed(2);
-    if (this.priceInput) this.priceInput.value = Number(contract.ltp).toFixed(2);
-    if (this.trigInput) this.trigInput.value = Number(contract.ltp).toFixed(2);
+    this.symDisplay.textContent = `${contract.symbol} · ${contract.expiry}`;
+    this.ltpDisplay.textContent = fmtPrice(contract.ltp);
+    if (this.priceInput) this.priceInput.value = fmtPrice(contract.ltp);
+    if (this.trigInput) this.trigInput.value = fmtPrice(contract.ltp);
     this._updateQtyAndMargin();
   }
 
   onSnapshot(snap) {
     if (snap.lot_size) this.lotSize = snap.lot_size;
-    if (!snap.connected || !Array.isArray(snap.chain)) return;
-
-    if (!this.selected) {
-      const atmRow = snap.chain.find((r) => r.is_atm);
-      if (atmRow?.CE) {
-        this.selectContract({
-          strike: atmRow.strike,
-          option_type: "CE",
-          expiry: atmRow.CE.expiry,
-          symbol: atmRow.CE.symbol,
-          ltp: atmRow.CE.ltp,
-        });
-      }
-    } else {
-      for (const row of snap.chain) {
-        const leg = this.selected.option_type === "CE" ? row.CE : row.PE;
-        if (leg && leg.symbol === this.selected.symbol) {
-          this.selected.ltp = leg.ltp;
-          this.ltpDisplay.textContent = Number(leg.ltp).toFixed(2);
-          break;
-        }
-      }
+    this.legs = snap.connected && snap.direct && snap.spot ? [{...snap.direct,...snap.spot}] : snap.connected ? snap.chain.flatMap((row) => [row.CE, row.PE]).filter((leg) => leg?.ltp > 0) : [];
+    const existing = this.legs.find((leg) => leg.symbol === this.selected?.symbol);
+    const chosen = existing || this.legs.find((leg) => leg.strike === snap.atm_strike) || this.legs[0];
+    if (!existing && this.selected) document.querySelector("#modal-order:not(.hidden)")?.classList.add("hidden");
+    syncOptions(this.contracts, this.legs.map((leg) => [leg.symbol, snap.direct ? leg.symbol : `${leg.strike} ${leg.option_type} · ${leg.expiry}`]), chosen?.symbol);
+    this.paused = !chosen || snap.stale;
+    this.submitBtn.disabled = this.paused || this.submitting;
+    if (!chosen) {
+      this.selected = null;
+      return;
+    }
+    if (!existing) this.selectContract(chosen);
+    else {
+      this.selected = chosen;
+      this.ltpDisplay.textContent = fmtPrice(chosen.ltp);
     }
     this._updateQtyAndMargin();
   }
@@ -138,12 +150,16 @@ export class OrderPanelController {
     const px = this.ordType.value === "LIMIT" && Number(this.priceInput.value) > 0
       ? Number(this.priceInput.value)
       : Number(this.selected.ltp || 0);
-    const margin = this.side === "BUY" ? px * qty : lots * 125000;
+    const margin = this.selected.option_type === "FUT" ? px * qty * (this.marginConfig?.futures_fraction ?? 0.15)
+      : this.selected.option_type === "EQ" ? px * qty : this.side === "BUY"
+      ? px * qty * (this.marginConfig?.buy_multiplier ?? 1)
+      : lots * (this.marginConfig?.sell_per_lot ?? 125000);
     this.estMargin.textContent = fmtINR(margin);
   }
 
   async submitOrder() {
-    if (!this.selected) {
+    if (this.submitting) return;
+    if (this.paused || !this.selected) {
       showToast("Select a contract from the live Option Chain first", "error");
       return;
     }
@@ -165,6 +181,7 @@ export class OrderPanelController {
       tsl_offset: Number(this.attachTsl.value) > 0 ? Number(this.attachTsl.value) : null,
     };
 
+    this.submitting = this.submitBtn.disabled = true;
     try {
       const order = await apiFetch("/api/trading/orders", {
         method: "POST",
@@ -174,10 +191,13 @@ export class OrderPanelController {
         showToast(`Order Rejected: ${order.rejection_reason}`, "error");
       } else {
         showToast(`${order.side} ${order.symbol} (${order.status})`, "success");
+        this.onOrderPlaced?.(order);
       }
-      this.onOrderPlaced?.();
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      this.submitting = false;
+      this.submitBtn.disabled = this.paused;
     }
   }
 }

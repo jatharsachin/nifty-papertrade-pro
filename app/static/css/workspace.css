@@ -1,0 +1,99 @@
+/* Market controls, reports and account preferences */
+.row-tools:not(.hidden) {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.row-tools :is(input, select), .dialog-panel :is(input:not([type=checkbox]), select), .builder select, .close-field input {padding:7px 10px; font-size:13px; min-height:34px}
+.market-tools {font-size:12px; color:var(--text-secondary)}
+#markets {color:var(--accent)}
+#book-name {margin-right:auto; font-weight:600}
+#history-bar {padding:10px 14px; font-size:13px; font-variant-numeric:tabular-nums}
+#history-progress {accent-color:var(--blue); flex:1; min-width:40px; height:6px}
+body:not(.show-metrics) .metrics, body:not(.show-book):has(#view-terminal:not(.hidden)) #positions-orders-card {display:none}
+body.compact {--gap:8px}
+.compact .metrics {padding-block:7px}
+.compact :is(.pad,.protect,.quick-head,.chart-toolbar) {padding-block:6px; min-height:0}
+.compact .oc-row td {padding-block:4px}
+#hdr-underlying-name, .metrics > *, .instrument {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.direct :is(.pad,.protect,.layouts,#charts-right-col,#btn-chart-spot), .direct .metrics > :nth-child(3), .direct .metrics > :nth-child(4) {display:none!important}
+.direct .metrics {grid-template-columns:1.5fr 1fr 1fr 1fr}
+.direct #charts-grid {grid-template-columns:1fr!important}
+.direct #power-scalper-bar:not(.hidden) {display:flex}
+#direct-panel:not(.hidden) {display:grid; gap:12px; align-content:center; flex:1; padding:22px; border-bottom:1px solid var(--border)}
+#direct-panel small, #inst-state, .dialog-panel :is(p,small), .market-item small, .builder label, .leg small, .analysis :is(small,p), #journal-tbody small {display:block; color:var(--text-secondary); font-size:12px}
+#direct-panel h3 {font-size:16px; font-weight:650; overflow-wrap:anywhere}
+#direct-price {font-size:29px; letter-spacing:-.6px}
+#direct-panel dl,#direct-panel div {display:grid; grid-template-columns:1fr 1fr; gap:10px}
+#direct-panel dt {color:var(--text-secondary)}
+#direct-panel dd {text-align:right}
+#direct-panel button {padding:10px; font-weight:650; border-radius:8px}
+.dialog-panel {display:grid; gap:17px; padding:22px; width:min(100%,455px); font-size:13px}
+.dialog-panel h3,.analysis h2 {margin-right:auto; font-size:16px; font-weight:650}
+.dialog-panel form,.dialog-panel label:not(.choice),.builder {display:grid; gap:10px; min-width:0}
+.dialog-panel form > *, .dialog-panel label > select, .builder label select {width:100%}
+.dialog-panel .row-tools input,.filters select {flex:1}
+.dialog-panel .choice, .close-field {display:flex; align-items:center; gap:10px}
+.choice input {width:17px; height:17px; accent-color:var(--blue)}
+.close-field {justify-content:space-between; font-size:12px; margin-top:8px}
+#alerts-list .row-tools {border-top:1px solid var(--border); padding-block:10px; justify-content:space-between}
+#alerts-list span {overflow-wrap:anywhere; flex:1}
+#modal-instruments > .pro-card {height:min(80dvh,670px); width:min(100%,590px)}
+#inst-state {margin-block:10px}
+.market-item {display:flex; justify-content:space-between; gap:10px; align-items:center; width:100%; padding:12px 8px; font-size:13px; text-align:left}
+.market-item:hover {background:var(--bg-elevated)}
+.market-item > span:first-child, .leg span {min-width:0; overflow-wrap:anywhere}
+.market-item > span:last-child {text-align:right; white-space:nowrap; color:var(--accent); font-weight:600}
+.builder label select {margin-top:6px; color:var(--text-primary)}
+.builder input,.leg input {width:64px}
+.leg {border-top:1px solid var(--border); padding-top:10px}
+.leg span {flex:1}
+#view-basket > div:first-child > .flex {flex-wrap:wrap; gap:10px}
+.analysis {display:grid; grid-template-columns:1.1fr 1fr; border-bottom:1px solid var(--border); gap:20px; padding:20px; font-variant-numeric:tabular-nums}
+.analysis section {min-width:0; font-size:13px}
+#equity-curve {margin:18px 0}
+#equity-curve > div,#daily > div {justify-content:space-between}
+#equity-curve p {min-height:190px; display:grid; place-items:center; border-radius:10px; background:var(--bg-canvas)}
+#advanced-stats {display:grid; grid-template-columns:repeat(3,1fr); gap:14px}
+#calendar {margin-block:14px; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; text-align:center}
+#calendar button {border-radius:8px; background:var(--bg-elevated); display:grid; place-items:center; min-height:46px; border:1px solid transparent}
+#calendar button:is(:hover,[aria-pressed=true]) {border-color:var(--accent)}
+#calendar button:is(.text-up,.text-down) {background:color-mix(in srgb,currentColor 12%,var(--bg-card))}
+#calendar button small {font-size:11px; color:inherit}
+#daily p {margin-top:8px}
+:root[data-theme=light] {color-scheme:light; --bg-canvas:#f1f3f9; --bg-card:#fff; --bg-elevated:#f3f5fb; --border:#dde2ef; --border-bright:#c8d1e5; --text-primary:#1a2340; --text-secondary:#56637e; --accent:#604bd8; --blue:#6451e8; --green-bright:#007554; --red-bright:#bf2349}
+[data-theme=light] :is(.topbar,.chart-stage,.lot-control,.drawing,select option,input:not([type=checkbox]),select,.control,.layouts,.oc-table th,.oc-table td,.quick-foot,.toast) {background-color:white; color:var(--text-primary); border-color:var(--border-bright)}
+[data-theme=light] :is(.metrics b,.pad-details b,.chart-foot b,.welcome p,.nav-pill:hover,.lot-control button,.text-white:not(button),[class*="text-slate-"],[class*="text-zinc-"]) {color:var(--text-primary)}
+[data-theme=light] :is([class*="bg-[#"],[class*="bg-zinc-"],[class*="bg-slate-"],.oc-row:hover td,.layouts button.active,.signal,.brand span,.oc-row .oc-atm) {background:var(--bg-elevated); border-color:var(--border); color:var(--text-primary)}
+[data-theme=light] :is([class*="border-zinc-"],[class*="border-slate-"],[class*="divide-"] > *) {border-color:var(--border)}
+[data-theme=light] :is(.text-emerald-400,.text-emerald-300,.text-up,.buy:disabled,.ce .pad-head span) {color:var(--green-bright)}
+[data-theme=light] :is(.text-rose-400,.text-rose-300,.text-down,.sell:disabled,.pe .pad-head span) {color:var(--red-bright)}
+[data-theme=light] :is(.buy:disabled,.ce .pad-head span) {background:#ddf8ee}
+[data-theme=light] :is(.sell:disabled,.pe .pad-head span) {background:#ffe2ea}
+[data-theme=light] :is(.danger,.text-blue-400,.drawing button,.chart-toolbar .bg-blue-600,#positions-orders-card .bg-blue-600,.layouts button) {background:#efecff; color:var(--accent); border-color:#d5cdfc}
+[data-theme=light] .danger {color:var(--red-bright); background:#ffedf0; border-color:#ffbdc9}
+[data-theme=light] #fyers-connect-banner {background:radial-gradient(ellipse at center,#fff,#e8edfd)}
+[data-theme=light] #fyers-connect-banner::before {opacity:.2}
+@media(max-width:940px) {
+ .analysis {grid-template-columns:1fr}
+ .direct .metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:710px) {
+ .market-tools {justify-content:space-between}
+ #customize span {display:none}
+ #book-name {order:5; width:100%}
+ .market-tools .control,.leg .control {padding:0 8px; font-size:12px; gap:4px}
+ .market-tools .icon {width:14px}
+ .analysis {padding:12px}
+ #advanced-stats {grid-template-columns:repeat(2,1fr)}
+ #calendar button small {font-size:9px}
+ .builder input,.leg input {width:48px}
+ .dialog-panel {padding:16px}
+ #history-time {width:100%}
+ #history-progress {flex-basis:100%}
+}
+
+.historical .chart-foot > :last-child {display:none}
+[data-theme=light] .topbar nav, [data-theme=light] #tf-group {background:white}
+[data-theme=light] .chart-toolbar .bg-blue-600, [data-theme=light] .drawing .bg-blue-600 {background:#ded9ff; color:#4733bb}
+[data-theme=light] [data-feed=replay] :is(#btn-fyers-pill,#btn-replay-toggle) {color:#954509}
+[data-theme=light] .layouts button:not(.bg-blue-600), [data-theme=light] .drawing button:not(.bg-blue-600) {background:transparent; color:var(--text-secondary)}
+@media(max-width:710px) {
+ body.direct[data-feed] .chart-stage:has(#charts-right-col:not(.hidden)) {min-height:310px}
+}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 430" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="fade"><stop stop-color="white"/><stop offset=".31" stop-color="black"/><stop offset=".69" stop-color="black"/><stop offset="1" stop-color="white"/></linearGradient>
+    <mask id="sides"><rect width="900" height="430" fill="url(#fade)"/></mask>
+  </defs>
+  <g mask="url(#sides)" stroke-width="1.5">
+    <path stroke="#44cdb1" d="M10 230v89m20-93v62m40-96v87m20-112v79m60-53v86m20-122v82m20-99v65m40-42v65m460-31v90m20-105v49m40-48v78m20-126v90m40-141v81m20-113v56m60-39v100"/>
+    <path stroke="#44cdb1" stroke-width="11" d="M10 257v44m20-67v20m40-41v47m20-71v25m60 5v36m20-66v26m20-48v16m40 3v29m460 15v43m20-66v18m40-16v47m20-85v35m40-74v57m20-77v14m60 10v45"/>
+    <path stroke="#ff7591" d="M50 212v76m60-126v81m20-43v86m80-138v75m520-55v96m60-131v80m60-145v70m20-38v117"/>
+    <path stroke="#ff7591" stroke-width="11" d="M50 232v28m60-68v30m20 3v35m80-95v36m520 3v45m60-92v24m60-92v31m20 5v54"/>
+  </g>
+</svg>

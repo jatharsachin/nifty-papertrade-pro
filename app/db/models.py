@@ -24,6 +24,7 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    replay_owner_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -100,8 +101,8 @@ class Order(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     symbol: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    strike: Mapped[int] = mapped_column(Integer, nullable=False)
-    option_type: Mapped[str] = mapped_column(String(4), nullable=False)  # CE | PE
+    strike: Mapped[float] = mapped_column(Float, nullable=False)
+    option_type: Mapped[str] = mapped_column(String(4), nullable=False)  # CE | PE | EQ | FUT
     expiry: Mapped[str] = mapped_column(String(20), nullable=False)
     side: Mapped[str] = mapped_column(String(4), nullable=False)  # BUY | SELL
     order_type: Mapped[str] = mapped_column(String(12), nullable=False)  # MARKET | LIMIT | SL | TSL
@@ -121,6 +122,10 @@ class Order(Base):
     parent_position_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     oco_group_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sl_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    target_price: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    tsl_offset: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    scale_out_enabled: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     filled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -134,8 +139,8 @@ class Position(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     symbol: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    strike: Mapped[int] = mapped_column(Integer, nullable=False)
-    option_type: Mapped[str] = mapped_column(String(4), nullable=False)  # CE | PE
+    strike: Mapped[float] = mapped_column(Float, nullable=False)
+    option_type: Mapped[str] = mapped_column(String(4), nullable=False)  # CE | PE | EQ | FUT
     expiry: Mapped[str] = mapped_column(String(20), nullable=False)
     side: Mapped[str] = mapped_column(String(4), nullable=False)  # BUY | SELL
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -152,6 +157,7 @@ class Position(Base):
     scale_out_done: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_open: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    entry_fees: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -164,7 +170,7 @@ class TradeHistory(Base):
     position_id: Mapped[int] = mapped_column(Integer, nullable=False)
     order_id: Mapped[int] = mapped_column(Integer, nullable=False)
     symbol: Mapped[str] = mapped_column(String(64), nullable=False)
-    strike: Mapped[int] = mapped_column(Integer, nullable=False)
+    strike: Mapped[float] = mapped_column(Float, nullable=False)
     option_type: Mapped[str] = mapped_column(String(4), nullable=False)
     expiry: Mapped[str] = mapped_column(String(20), nullable=False)
     side: Mapped[str] = mapped_column(String(4), nullable=False)  # BUY | SELL (entry side)
@@ -191,11 +197,25 @@ class RiskSettings(Base):
     use_bid_ask_fill: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     slippage_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     auto_scale_out: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    commodity_close: Mapped[str] = mapped_column(String(5), default="23:15")
+    currency_close: Mapped[str] = mapped_column(String(5), default="16:45")
     auto_square_off_time: Mapped[str] = mapped_column(String(10), nullable=False, default="15:15")
     daily_profit_lock: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     max_trades_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
     cooldown_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_loss_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reset_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="risk_settings")
+
+class PriceAlert(Base):
+    __tablename__ = "price_alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    symbol: Mapped[str] = mapped_column(String(80), index=True)
+    direction: Mapped[str] = mapped_column(String(5))
+    threshold: Mapped[float] = mapped_column(Float)
+    fired_price: Mapped[Optional[float]] = mapped_column(Float)
+    fired_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

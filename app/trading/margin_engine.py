@@ -53,9 +53,13 @@ def calculate_required_margin(
     sell_margin_per_lot: float | None = None,
     hedge_benefit_pct: float | None = None,
     buy_multiplier: float = 1.0,
+    instrument: str = "CE",
 ) -> float:
     ls = lot_size if lot_size is not None else settings.NIFTY_LOT_SIZE
     qty = int(lots) * ls
+    if instrument in {"EQ", "FUT"}:
+        fraction = settings.FUTURES_MARGIN_FRACTION if instrument == "FUT" else 1.0
+        return round_currency(price * qty * fraction)
     if side.upper() == "BUY":
         return round_currency(max(0.0, float(price)) * qty * max(0.1, float(buy_multiplier)))
 

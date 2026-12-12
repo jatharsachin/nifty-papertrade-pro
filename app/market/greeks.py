@@ -32,7 +32,7 @@ def round_to_tick(price: float, tick_size: Optional[float] = None) -> float:
     tick = tick_size if tick_size is not None else settings.TICK_SIZE
     if tick <= 0:
         return round(price, 2)
-    return round(round(price / tick) * tick, 2)
+    return round(round(price / tick) * tick, 8)
 
 
 def round_currency(value: float) -> float:

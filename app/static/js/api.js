@@ -25,6 +25,8 @@ export async function apiFetch(url, options = {}) {
     },
     ...options,
   };
+  const feed = document.body?.dataset.mode;
+  if (feed && url.startsWith("/api/trading/")) opts.headers["X-Paper-Feed"] = feed;
   const res = await fetch(url, opts);
   if (res.status === 401) {
     window.location.href = "/login";
@@ -39,6 +41,9 @@ export async function apiFetch(url, options = {}) {
   }
   if (!res.ok) {
     const msg = (data && data.detail) || `Request failed (${res.status})`;
+    if (Array.isArray(msg)) {
+      throw new Error(msg.map(({ loc, msg }) => [loc?.at(-1), msg].join(" · ")).join(", "));
+    }
     throw new Error(msg);
   }
   return data;
@@ -67,8 +72,24 @@ export function showToast(message, type = "info") {
   const el = document.createElement("div");
   el.className = `toast toast-${type}`;
   el.textContent = message;
+  while (container.childElementCount >= 3) container.firstElementChild.remove();
   container.appendChild(el);
   setTimeout(() => {
     el.remove();
   }, 3500);
 }
+
+// Preserve the native dropdown and keyboard focus while prices are ticking.
+export function syncOptions(select, items, selected, placeholder = "—") {
+  const key = JSON.stringify(items);
+  if (select.dataset.options !== key) {
+    select.replaceChildren(...(items.length ? items.map(([value, label]) => new Option(label, value)) : [new Option(placeholder, "")]));
+    select.dataset.options = key;
+  }
+  select.disabled = !items.length;
+  if (selected != null && select.value !== String(selected)) select.value = String(selected);
+}
+
+export const escapeHTML = (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+export const fmtPrice = (value) => Number(value).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 6, useGrouping: false});
+export const istDay = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);

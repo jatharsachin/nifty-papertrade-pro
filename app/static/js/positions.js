@@ -1,3 +1,5 @@
+import {orderEvents} from "./workspace.js";
+import {escapeHTML, fmtPrice} from "./api.js";
 import { apiFetch, fmtINR, showToast } from "./api.js";
 
 export class PositionsController {
@@ -72,6 +74,7 @@ export class PositionsController {
   openSlModal(posId) {
     const pos = this.positions.find((p) => p.id === posId);
     if (!pos) return;
+    for (const field of document.querySelectorAll("#sl-form input[type=number]")) {field.step = pos.tick_size || .05; field.min = field.step;}
     document.getElementById("sl-pos-id").value = String(pos.id);
     document.getElementById("sl-price-input").value = pos.sl_price ?? "";
     document.getElementById("tgt-price-input").value = pos.target_price ?? "";
@@ -80,15 +83,23 @@ export class PositionsController {
   }
 
   async refresh() {
+    const version = this.version = (this.version || 0) + 1;
     try {
       const [positions, orders] = await Promise.all([
         apiFetch("/api/trading/positions"),
         apiFetch("/api/trading/orders"),
       ]);
+      if (version !== this.version) return;
       this.positions = positions || [];
+      if (this.ordersKey) orderEvents(this.orders, orders || []);
       this.orders = orders || [];
       this.renderPositions();
-      this.renderOrders();
+      const key = JSON.stringify(this.orders);
+      if (this.ordersKey !== key) this.renderOrders();
+      this.ordersKey = key;
+      const quick = document.getElementById("scalp-live-mtm");
+      quick.textContent = this.totalMtmEl.textContent;
+      quick.className = this.totalMtmEl.className;
     } catch {
       // Handled by apiFetch
     }
@@ -97,6 +108,7 @@ export class PositionsController {
   onSnapshot(snap) {
     if (!snap || !Array.isArray(snap.chain) || this.positions.length === 0) return;
     const priceMap = new Map();
+    if (snap.direct && snap.spot) priceMap.set(snap.direct.symbol,snap.spot.ltp);
     for (const row of snap.chain) {
       if (row.CE) priceMap.set(row.CE.symbol, row.CE.ltp);
       if (row.PE) priceMap.set(row.PE.symbol, row.PE.ltp);
@@ -137,22 +149,22 @@ export class PositionsController {
         .map((p) => {
           const mtmCls = p.unrealized_pnl >= 0 ? "text-up" : "text-down";
           const sideCls = p.side === "BUY" ? "text-emerald-400" : "text-red-400";
-          const slTxt = p.sl_price ? p.sl_price.toFixed(2) : "-";
-          const tgtTxt = p.target_price ? p.target_price.toFixed(2) : "-";
+          const slTxt = p.sl_price ? fmtPrice(p.sl_price) : "-";
+          const tgtTxt = p.target_price ? fmtPrice(p.target_price) : "-";
           return `
             <tr class="oc-row" data-pos-id="${p.id}">
               <td>
-                <span class="font-semibold text-white">${p.strike} ${p.option_type}</span>
+                <span class="font-semibold text-white">${escapeHTML(p.symbol)}</span>
                 <span class="text-[10px] ${sideCls} font-bold ml-1">${p.side}</span>
               </td>
               <td>${p.qty} <span class="text-[10px] text-slate-400">(${p.lots}L)</span></td>
-              <td>${p.avg_price.toFixed(2)}</td>
-              <td class="font-semibold text-white" data-f="pos-ltp">${p.ltp.toFixed(2)}</td>
+              <td>${fmtPrice(p.avg_price)}</td>
+              <td class="font-semibold text-white" data-f="pos-ltp">${fmtPrice(p.ltp)}</td>
               <td class="text-[11px] text-slate-300">${slTxt} / ${tgtTxt}</td>
               <td class="font-bold ${mtmCls}" data-f="pos-mtm">${fmtINR(p.unrealized_pnl)}</td>
               <td class="text-right space-x-1">
-                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="-5" data-id="${p.id}" title="SL -5">-5</button>
-                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="5" data-id="${p.id}" title="SL +5">+5</button>
+                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="-5" data-id="${p.id}" title="SL −5 ticks">-5</button>
+                <button class="btn-micro bg-zinc-800 text-zinc-200" data-pos-action="NUDGE_SL" data-delta="5" data-id="${p.id}" title="SL +5 ticks">+5</button>
                 <button class="btn-micro bg-[#262c3d] text-slate-200" data-pos-action="MODIFY" data-id="${p.id}">SL/Tgt</button>
                 ${p.lots >= 2 ? `<button class="btn-micro bg-amber-600/80 text-white" data-pos-action="HALF" data-id="${p.id}" title="Exit 50% Lots">50%</button>` : ""}
                 <button class="btn-micro bg-red-600/80 text-white" data-pos-action="EXIT" data-id="${p.id}">Exit</button>
@@ -169,7 +181,7 @@ export class PositionsController {
       if (!tr) continue;
       const ltpEl = tr.querySelector('[data-f="pos-ltp"]');
       const mtmEl = tr.querySelector('[data-f="pos-mtm"]');
-      if (ltpEl) ltpEl.textContent = p.ltp.toFixed(2);
+      if (ltpEl) ltpEl.textContent = fmtPrice(p.ltp);
       if (mtmEl) {
         mtmEl.textContent = fmtINR(p.unrealized_pnl);
         mtmEl.className = `font-bold ${p.unrealized_pnl >= 0 ? "text-up" : "text-down"}`;
@@ -183,13 +195,13 @@ export class PositionsController {
   renderOrders() {
     if (!this.ordTbody) return;
     const openOrders = this.orders.filter((o) => o.status === "OPEN");
-    this.ordCount.textContent = String(openOrders.length);
+    this.ordCount.textContent = String(this.orders.length);
+    this.ordCount.title = `${openOrders.length} pending`;
     if (this.orders.length === 0) {
       this.ordTbody.innerHTML = '<tr><td colspan="6" class="text-center py-6 text-slate-500">No orders yet</td></tr>';
       return;
     }
     this.ordTbody.innerHTML = this.orders
-      .slice(0, 30)
       .map((o) => {
         const px = o.filled_price ?? o.trigger_price ?? o.price;
         const stCls =
@@ -200,10 +212,10 @@ export class PositionsController {
             : "text-red-400";
         return `
           <tr class="oc-row">
-            <td><span class="font-semibold text-white">${o.strike} ${o.option_type}</span> <span class="text-[10px] text-slate-400">${o.side}</span></td>
+            <td><span class="font-semibold text-white">${escapeHTML(o.symbol)}</span> <span class="text-[10px] text-slate-400">${o.side}</span></td>
             <td>${o.order_type}</td>
             <td>${o.qty}</td>
-            <td>${Number(px || 0).toFixed(2)}</td>
+            <td>${fmtPrice(Number(px || 0))}</td>
             <td class="font-semibold ${stCls}">${o.status}</td>
             <td class="text-right">
               ${o.status === "OPEN" ? `<button class="btn-micro bg-red-600/80 text-white" data-ord-cancel="${o.id}">Cancel</button>` : "-"}
@@ -255,17 +267,16 @@ export class PositionsController {
     const pos = this.positions.find((p) => p.id === id);
     if (!pos) return;
     const baseSl = pos.sl_price ?? pos.ltp;
-    const nextSl = Math.max(0.05, Math.round((baseSl + delta) * 20) / 20);
+    const tick = pos.tick_size || .05;
+    const nextSl = Math.max(tick, Math.round(baseSl / tick + delta) * tick);
     try {
       await apiFetch(`/api/trading/positions/${id}/sl-target`, {
         method: "PATCH",
         body: JSON.stringify({
           sl_price: nextSl,
-          target_price: pos.target_price,
-          tsl_offset: pos.tsl_offset,
         }),
       });
-      showToast(`SL nudged to ₹${nextSl.toFixed(2)}`, "info");
+      showToast(`SL nudged to ₹${fmtPrice(nextSl)}`, "info");
       await this.refresh();
     } catch (err) {
       showToast(err.message, "error");

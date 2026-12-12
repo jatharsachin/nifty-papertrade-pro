@@ -1,4 +1,5 @@
-import { apiFetch, fmtINR, loadPrefs, savePref, showToast } from "./api.js";
+import {bindWorkspace, updateWorkspace} from "./workspace.js";
+import { apiFetch, escapeHTML, fmtPrice, fmtINR, loadPrefs, savePref, showToast, syncOptions } from "./api.js";
 import { audioAlerts } from "./audio.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
@@ -19,8 +20,8 @@ class TerminalApp {
       },
     });
     this.orderPanel = new OrderPanelController({
-      onOrderPlaced: () => {
-        audioAlerts.playOrderFill();
+      onOrderPlaced: (order) => {
+        if (order.status === "FILLED") audioAlerts.playOrderFill();
         document.getElementById("modal-order")?.classList.add("hidden");
         this.positions.refresh();
         this.refreshPortfolio();
@@ -29,7 +30,8 @@ class TerminalApp {
     });
     this.optionChain = new OptionChainController({
       onSelectOrder: (contract) => {
-        this.orderPanel.selectContract(contract);
+        if (this.lastSnap?.stale || !contract.ltp) return showToast("Wait for a fresh quote", "error");
+        this.orderPanel.selectContract({ ...this.orderPanel.legs.find(l => l.symbol === contract.symbol), ...contract });
         document.getElementById("modal-order")?.classList.remove("hidden");
       },
       onSelectChart: (symbol) => {
@@ -46,17 +48,21 @@ class TerminalApp {
   async init() {
     try {
       await apiFetch("/api/auth/me");
-    } catch {
+    } catch (err) {
+      showToast(`Could not load your account · ${err.message}`, "error");
       return;
     }
 
+    this.activeTab = "terminal";
+    this._bindDialogs();
     this._bindTabs();
     this._bindHeaderActions();
-    this._bindInstrumentPicker();
+
     this._bindBasket();
     this._bindScalper();
     this._bindKeyboardShortcuts();
     this.chart.init();
+    bindWorkspace(this);
 
     const prefs = loadPrefs();
     if (prefs.activeTab && prefs.activeTab !== "terminal") {
@@ -66,8 +72,8 @@ class TerminalApp {
     }
 
     window.addEventListener("message", async (evt) => {
-      if (evt.data?.type === "fyers_connected") {
-        showToast("Fyers API Connected! Streaming live NIFTY data...", "success");
+      if (evt.origin === location.origin && evt.data?.type === "fyers_connected") {
+        showToast("Fyers API Connected! Waiting for live quotes…", "success");
         const snap = await apiFetch("/api/market/snapshot");
         this.onMarketSnapshot(snap);
         this.chart.loadSymbol(this.chart.activeSymbol);
@@ -88,7 +94,45 @@ class TerminalApp {
     }
 
     this.ws.connect();
-    setInterval(() => this.refreshPortfolio(), 3000);
+    const reconcile = async () => {
+      if (this.refreshing) return;
+      if (document.hidden) return this.positions.refresh();
+      this.refreshing = true;
+      try {
+        await Promise.all([this.refreshPortfolio(), this.positions.refresh()]);
+        if (this.activeTab === "journal") await this.journal.refresh();
+      } finally {
+        this.refreshing = false;
+      }
+    };
+    setInterval(reconcile, 3000);
+    document.addEventListener("visibilitychange", reconcile);
+    setInterval(() => {
+      if (this.lastSnap?.connected && !this.lastSnap.history && !this.lastSnap.stale &&
+          performance.now() - this.receivedAt > (this.lastSnap.stale_after ?? 5) * 1000) {
+        this.onMarketSnapshot({ ...this.lastSnap, stale: true });
+      }
+    }, 1000);
+  }
+
+  _bindDialogs() {
+    for (const modal of document.querySelectorAll('[id^="modal-"]')) {
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.setAttribute("aria-label", modal.querySelector("h3")?.textContent || "Order ticket");
+      let previous;
+      new MutationObserver(() => {
+        const open = !modal.classList.contains("hidden");
+        for (const el of document.querySelectorAll(".topbar, .workspace")) el.inert = open;
+        if (open) {
+          previous = document.activeElement;
+          modal.querySelector('input:not([type="hidden"]), select, button[type="submit"]')?.focus();
+        } else previous?.focus();
+      }).observe(modal, { attributes: true, attributeFilter: ["class"] });
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) modal.classList.add("hidden");
+      });
+    }
   }
 
   _bindTabs() {
@@ -132,6 +176,9 @@ class TerminalApp {
   }
 
   switchMainTab(tab) {
+    if (!["terminal", "positions", "chain", "basket", "storage", "journal"].includes(tab)) tab = "terminal";
+    if (tab !== this.activeTab) window.scrollTo(0, 0);
+    this.activeTab = tab;
     savePref("activeTab", tab);
     const views = {
       terminal: document.getElementById("view-terminal"),
@@ -153,7 +200,10 @@ class TerminalApp {
     }
     for (const k of Object.keys(navs)) {
       navs[k]?.classList.toggle("active", k === tab);
+      if (k === tab) navs[k]?.setAttribute("aria-current", "page");
+      else navs[k]?.removeAttribute("aria-current");
     }
+    if (tab === "chain" && this.lastSnap) this.optionChain.render(this.lastSnap);
     const posCard = document.getElementById("positions-orders-card");
     if (posCard) {
       posCard.classList.toggle("hidden", tab !== "terminal" && tab !== "chain" && tab !== "positions");
@@ -192,7 +242,7 @@ class TerminalApp {
   async _connectFyers() {
     try {
       const status = await apiFetch("/api/market/fyers/status");
-      if (status.connected) {
+      if (status.connected && this.lastSnap?.connected) {
         showToast("Fyers API v3 is connected for today", "success");
         return;
       }
@@ -236,6 +286,7 @@ class TerminalApp {
           }),
         });
         document.getElementById("modal-fyers").classList.add("hidden");
+        document.getElementById("fyers-secret-id").value = "";
         showToast("Fyers credentials saved! Opening Fyers login...", "success");
         if (res.url) {
           window.open(res.url, "_blank", "width=520,height=680");
@@ -257,7 +308,7 @@ class TerminalApp {
       }
     });
 
-    document.getElementById("btn-exit-all")?.addEventListener("click", async () => {
+    const exitAll = async () => {
       try {
         const res = await apiFetch("/api/trading/exit-all", { method: "POST" });
         showToast(
@@ -272,7 +323,9 @@ class TerminalApp {
       } catch (err) {
         showToast(err.message, "error");
       }
-    });
+    };
+    document.getElementById("btn-exit-all").addEventListener("click", exitAll);
+    document.getElementById("btn-scalp-exit-all").addEventListener("click", exitAll);
 
     document.getElementById("btn-reset-acct")?.addEventListener("click", () => {
       document.getElementById("reset-confirm-input").value = "";
@@ -290,6 +343,7 @@ class TerminalApp {
           body: JSON.stringify({ confirm_text: val, pin: val }),
         });
         document.getElementById("modal-reset-confirm")?.classList.add("hidden");
+        document.getElementById("reset-confirm-input").value = "";
         showToast(`Account reset to ${fmtINR(res.virtual_capital)}`, "success");
         await Promise.all([
           this.positions.refresh(),
@@ -302,6 +356,7 @@ class TerminalApp {
     });
 
     document.getElementById("btn-master-fyers")?.addEventListener("click", () => {
+      document.getElementById("fyers-redirect-uri").value ||= location.origin + "/api/market/fyers/callback";
       document.getElementById("modal-fyers")?.classList.remove("hidden");
     });
 
@@ -320,6 +375,7 @@ class TerminalApp {
             reset_pin: pinVal ? pinVal : null,
           }),
         });
+        document.getElementById("m-reset-pin").value = "";
         showToast("Master settings & custom margins saved", "success");
         await this.refreshPortfolio();
       } catch (err) {
@@ -329,38 +385,29 @@ class TerminalApp {
 
     // Audio Toggle
     const audioBtn = document.getElementById("btn-audio-toggle");
-    if (audioBtn) audioBtn.textContent = audioAlerts.enabled ? "🔊" : "🔇";
-    audioBtn?.addEventListener("click", () => {
+    audioBtn.setAttribute("aria-pressed", audioAlerts.enabled);
+    audioBtn.addEventListener("click", () => {
       const on = audioAlerts.toggle();
-      audioBtn.textContent = on ? "🔊" : "🔇";
+      audioBtn.setAttribute("aria-pressed", on);
       showToast(on ? "Audio alerts enabled" : "Audio alerts muted", "info");
     });
 
-    // Replay Mode Toggle (OFF -> 1x -> 5x -> OFF)
-    let replaySpeed = 0;
     const replayBtn = document.getElementById("btn-replay-toggle");
-    replayBtn?.addEventListener("click", async () => {
+    document.getElementById("btn-start-practice").onclick = () => replayBtn.click();
+    replayBtn.addEventListener("click", async () => {
+      const current = this.lastSnap?.mode === "replay" ? this.lastSnap.speed || 1 : 0;
+      const speed = current === 0 ? 1 : current === 1 ? 5 : 0;
+      replayBtn.disabled = true;
       try {
-        if (replaySpeed === 0) replaySpeed = 1;
-        else if (replaySpeed === 1) replaySpeed = 5;
-        else replaySpeed = 0;
-
-        if (replaySpeed === 0) {
-          await apiFetch("/api/market/replay/stop", { method: "POST" });
-          replayBtn.textContent = "Replay: OFF";
-          replayBtn.className = "px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-xs font-medium text-zinc-200";
-          showToast("Switched back to Live Fyers mode", "info");
-        } else {
-          await apiFetch("/api/market/replay/start", {
-            method: "POST",
-            body: JSON.stringify({ speed: replaySpeed }),
-          });
-          replayBtn.textContent = `Replay: ${replaySpeed}x`;
-          replayBtn.className = "px-2.5 py-1.5 rounded-xl bg-amber-600/25 border border-amber-500/40 text-xs font-bold text-amber-300";
-          showToast(`Off-Market Replay active (${replaySpeed}x)`, "success");
-        }
+        await apiFetch(`/api/market/replay/${speed ? "start" : "stop"}`, {
+          method: "POST", body: speed ? JSON.stringify({ speed }) : undefined,
+        });
+        this.onMarketSnapshot(await apiFetch("/api/market/snapshot"));
+        showToast(speed ? `Simulated NIFTY replay · ${speed}×` : "Replay stopped", "info");
       } catch (err) {
         showToast(err.message, "error");
+      } finally {
+        replayBtn.disabled = false;
       }
     });
 
@@ -378,6 +425,8 @@ class TerminalApp {
       document.getElementById("risk-max-trades").value = r.max_trades_per_day ?? 50;
       document.getElementById("risk-slippage").value = r.slippage_pct ?? 0;
       document.getElementById("risk-cooldown").value = r.cooldown_minutes ?? 0;
+      document.getElementById("commodity-close").value = r.commodity_close;
+      document.getElementById("currency-close").value = r.currency_close;
       document.getElementById("risk-sqoff-time").value = r.auto_square_off_time ?? "15:15";
       document.getElementById("risk-bid-ask").checked = Boolean(r.use_bid_ask_fill);
       document.getElementById("risk-scale-out").checked = Boolean(r.auto_scale_out);
@@ -402,6 +451,8 @@ class TerminalApp {
             max_trades_per_day: Number(document.getElementById("risk-max-trades").value || 50),
             slippage_pct: Number(document.getElementById("risk-slippage").value || 0),
             cooldown_minutes: Number(document.getElementById("risk-cooldown").value || 0),
+            commodity_close: document.getElementById("commodity-close").value,
+            currency_close: document.getElementById("currency-close").value,
             auto_square_off_time: document.getElementById("risk-sqoff-time").value.trim() || "15:15",
             use_bid_ask_fill: document.getElementById("risk-bid-ask").checked,
             auto_scale_out: document.getElementById("risk-scale-out").checked,
@@ -418,83 +469,51 @@ class TerminalApp {
     });
   }
 
-  _bindInstrumentPicker() {
-    let activeSeg = "ALL";
-    const modal = document.getElementById("modal-instruments");
-    const searchInput = document.getElementById("inst-search-input");
-    const listEl = document.getElementById("inst-list");
-
-    const loadList = async () => {
-      try {
-        const q = searchInput?.value || "";
-        const res = await apiFetch(`/api/market/instruments?q=${encodeURIComponent(q)}&segment=${encodeURIComponent(activeSeg)}`);
-        const items = res.items || [];
-        listEl.innerHTML = items
-          .map((it) => `
-            <button type="button" data-underlying="${it.underlying}" data-name="${it.name}" class="w-full py-2.5 px-3 flex items-center justify-between hover:bg-slate-800/70 text-left transition">
-              <div>
-                <div class="text-xs font-bold text-white">${it.name}</div>
-                <div class="text-[10px] text-slate-400 mono">${it.underlying}</div>
-              </div>
-              <div class="text-right">
-                <span class="px-2 py-0.5 rounded bg-slate-800 text-[10px] text-blue-300 font-semibold">${it.segment}</span>
-                <div class="text-[10px] text-slate-400 mt-0.5">Lot: ${it.lot_size}</div>
-              </div>
-            </button>
-          `)
-          .join("");
-      } catch {}
-    };
-
-    document.getElementById("card-instrument-picker")?.addEventListener("click", () => {
-      modal?.classList.remove("hidden");
-      loadList();
-      searchInput?.focus();
-    });
-    document.getElementById("close-inst-modal")?.addEventListener("click", () => modal?.classList.add("hidden"));
-    searchInput?.addEventListener("input", () => loadList());
-
-    document.querySelectorAll(".seg-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        activeSeg = btn.dataset.seg;
-        document.querySelectorAll(".seg-btn").forEach((b) => {
-          b.className = b === btn
-            ? "seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white"
-            : "seg-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300";
-        });
-        loadList();
-      });
-    });
-
-    listEl?.addEventListener("click", async (e) => {
-      const btn = e.target.closest("button[data-underlying]");
-      if (!btn) return;
-      const underlying = btn.dataset.underlying;
-      const name = btn.dataset.name;
-      modal?.classList.add("hidden");
-      try {
-        const res = await apiFetch("/api/market/underlying", {
-          method: "POST",
-          body: JSON.stringify({ underlying }),
-        });
-        document.getElementById("hdr-underlying-name").textContent = name;
-        document.getElementById("expiry-select").innerHTML = "";
-        document.getElementById("scalp-ce-select").innerHTML = "";
-        document.getElementById("scalp-pe-select").innerHTML = "";
-        document.getElementById("chart-symbol-select").innerHTML = `<option value="${res.query_symbol}">${name}</option>`;
-        this.scalpCeStrike = null;
-        this.scalpPeStrike = null;
-        this.chart.primary.loadSymbol(res.query_symbol, this.chart.resolution);
-        showToast(`Switched market to ${name} (Lot: ${res.lot_size})`, "success");
-      } catch (err) {
-        showToast(err.message, "error");
-      }
-    });
-  }
-
   _bindBasket() {
     this.basketLegs = [];
 
+    const el = id => document.getElementById(id);
+    const render = legs => {
+      this.basketLegs = legs;
+      this._renderBasketAndPayoff();
+    };
+    el("leg-add").onclick = () => {
+      const leg = this.orderPanel.legs?.find(l => l.symbol === el("leg-contract").value);
+      const lots = Number(el("leg-size").value);
+      if (!leg || this.basketLegs.length >= 6) return showToast("Choose a quoted contract · maximum 6 legs");
+      if (!Number.isInteger(lots) || lots < 1 || lots > (leg.option_type === "EQ" ? 1000000 : 200)) return showToast("Check quantity");
+      if (this.basketLegs.some(l => l.symbol === leg.symbol)) return showToast("Edit this contract in the list below");
+      render([...this.basketLegs, {...leg, side:el("leg-side").value, lots}]);
+    };
+    el("leg-clear").onclick = () => render([]);
+    el("leg-save").onclick = () => {
+      if (!this.basketLegs.length) return showToast("Add a leg first");
+      savePref("strategy",this.basketLegs.map(({symbol,side,lots,option_type,strike,expiry}) => ({symbol,side,lots,option_type,strike,expiry})));
+      showToast("Saved on this device");
+    };
+    el("leg-load").onclick = () => {
+      const saved = loadPrefs().strategy || [];
+      if (!saved.length) return showToast("Save a strategy first");
+      const legs = saved.map(l => ({...l, ...this.orderPanel.legs?.find(q => q.symbol === l.symbol)}));
+      if (legs.some(l => !l.option_type)) return showToast("Select the saved market to refresh the strategy");
+      render(legs);
+    };
+    el("basket-legs-list").onclick = e => {
+      const i = Number(e.target.dataset.index);
+      if (!Number.isInteger(i)) return;
+      const legs = this.basketLegs.map(l => ({...l}));
+      if (e.target.dataset.action === "remove") legs.splice(i,1);
+      else legs[i].side = legs[i].side === "BUY" ? "SELL" : "BUY";
+      render(legs);
+    };
+    el("basket-legs-list").onchange = e => {
+      const lots = Number(e.target.value), i = Number(e.target.dataset.leg);
+      if (!Number.isInteger(lots) || !e.target.validity.valid || lots < 1) {
+        e.target.value = this.basketLegs[i].lots;
+        return showToast("Check quantity");
+      }
+      render(this.basketLegs.map((l,index) => index === i ? {...l,lots} : l));
+    };
     const buildTemplate = (type) => {
       const chain = this.lastSnap?.chain;
       const atm = this.lastSnap?.atm_strike;
@@ -504,25 +523,29 @@ class TerminalApp {
         return r ? r[optType] : null;
       };
       const legs = [];
+      const at = n => chain[chain.findIndex(r => r.is_atm) + n]?.strike;
       if (type === "STRADDLE") {
         const ce = findLeg(atm, "CE");
         const pe = findLeg(atm, "PE");
         if (ce) legs.push({ ...ce, side: "SELL", lots: 1 });
         if (pe) legs.push({ ...pe, side: "SELL", lots: 1 });
       } else if (type === "CONDOR") {
-        const sc = findLeg(atm + 100, "CE");
-        const bc = findLeg(atm + 250, "CE");
-        const sp = findLeg(atm - 100, "PE");
-        const bp = findLeg(atm - 250, "PE");
+        const sc = findLeg(at(2), "CE");
+        const bc = findLeg(at(5), "CE");
+        const sp = findLeg(at(-2), "PE");
+        const bp = findLeg(at(-5), "PE");
         if (bc) legs.push({ ...bc, side: "BUY", lots: 1 });
         if (bp) legs.push({ ...bp, side: "BUY", lots: 1 });
         if (sc) legs.push({ ...sc, side: "SELL", lots: 1 });
         if (sp) legs.push({ ...sp, side: "SELL", lots: 1 });
       } else if (type === "BULLCALL") {
         const lc = findLeg(atm, "CE");
-        const sc = findLeg(atm + 150, "CE");
+        const sc = findLeg(at(3), "CE");
         if (lc) legs.push({ ...lc, side: "BUY", lots: 1 });
         if (sc) legs.push({ ...sc, side: "SELL", lots: 1 });
+      }
+      if (legs.length !== (type === "CONDOR" ? 4 : 2)) {
+        return showToast("Some strikes are unavailable for this strategy", "error");
       }
       this.basketLegs = legs;
       this._renderBasketAndPayoff();
@@ -533,7 +556,9 @@ class TerminalApp {
     document.getElementById("tpl-bullcall")?.addEventListener("click", () => buildTemplate("BULLCALL"));
 
     document.getElementById("btn-exec-basket")?.addEventListener("click", async () => {
-      if (!this.basketLegs.length) return showToast("Select a strategy template first", "info");
+      if (!this.basketLegs.length) return showToast("Add a leg or choose a template first", "info");
+      const execute = document.getElementById("btn-exec-basket");
+      this.executingBasket = execute.disabled = true;
       try {
         const res = await apiFetch("/api/trading/basket", {
           method: "POST",
@@ -553,26 +578,31 @@ class TerminalApp {
         await Promise.all([this.positions.refresh(), this.refreshPortfolio(), this.journal.refresh()]);
       } catch (err) {
         showToast(err.message, "error");
+      } finally {
+        this.executingBasket = false;
+        execute.disabled = this.lastSnap?.stale;
       }
     });
   }
 
   async _renderBasketAndPayoff() {
+    const selection = this.basketLegs;
+    if (!selection.length) {
+      document.getElementById("basket-margin").textContent = "—";
+      document.getElementById("basket-hedge-badge").classList.add("hidden");
+    }
     const listEl = document.getElementById("basket-legs-list");
-    if (listEl) {
+    if (listEl && this.renderedLegs !== selection) {
+      this.renderedLegs = selection;
       if (this.basketLegs.length === 0) {
         listEl.innerHTML = '<div class="text-zinc-500 py-4 text-center">Click Straddle, Iron Condor, or Bull Call above to build legs.</div>';
       } else {
         listEl.innerHTML = this.basketLegs
-          .map((l) => `
-            <div class="flex items-center justify-between p-2.5 rounded-lg bg-[#0b0b0e] border border-zinc-800">
-              <div>
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${l.side === "BUY" ? "bg-emerald-600/20 text-emerald-400" : "bg-rose-600/20 text-rose-400"}">${l.side}</span>
-                <strong class="text-white ml-1.5">${l.strike} ${l.option_type}</strong>
-              </div>
-              <div class="tabular-nums text-zinc-300">${l.lots}L @ ₹${Number(l.ltp || 0).toFixed(2)}</div>
-            </div>
-          `)
+          .map((l,i) => `<div class="row-tools leg">
+            <button class="control ${l.side === "BUY" ? "text-up" : "text-down"}" data-index="${i}">${l.side}</button>
+            <span>${escapeHTML(l.symbol)}<small id="leg-price-${i}">${l.ltp ? "₹"+fmtPrice(l.ltp) : "—"}</small></span>
+            <input aria-label="Quantity for leg ${i+1}" data-leg="${i}" type="number" min="1" max="${l.option_type === "EQ" ? 1000000 : 200}" value="${l.lots}">
+            <button class="control" data-action="remove" data-index="${i}" aria-label="Remove leg">×</button></div>`)
           .join("");
       }
     }
@@ -586,12 +616,25 @@ class TerminalApp {
             })),
           }),
         });
-        document.getElementById("basket-margin").textContent = fmtINR(prev.total_margin);
+        if (selection !== this.basketLegs) return;
+        prev.legs.forEach((leg,i) => {
+          Object.assign(selection[i], {ltp:leg.ltp,units:leg.units,group:leg.group.join("/"),expiry:leg.expiry});
+          document.getElementById("leg-price-"+i).textContent = "₹"+fmtPrice(leg.ltp);
+        });
+        document.getElementById("basket-margin").textContent = fmtINR(prev.total_margin)+" · fees "+fmtINR(prev.total_charges);
         document.getElementById("basket-hedge-badge")?.classList.toggle("hidden", !prev.hedge_applied);
-      } catch {}
+      } catch {
+        if (selection !== this.basketLegs) return;
+        renderPayoffChart("payoff-canvas", [], 0, 1);
+        document.getElementById("basket-margin").textContent = "Waiting for fresh leg quotes";
+        document.getElementById("basket-hedge-badge").classList.add("hidden");
+        return;
+      }
     }
-    const legsForPayoff = this.basketLegs.length > 0 ? this.basketLegs : this.positions.positions;
-    renderPayoffChart("payoff-canvas", legsForPayoff, this.lastSnap?.spot?.ltp || 0);
+    const first = selection[0];
+    const onChain = first && this.lastSnap?.chain?.some(row => row[first.option_type]?.symbol === first.symbol);
+    const reference = onChain ? this.lastSnap?.spot?.ltp : first?.strike || first?.ltp;
+    renderPayoffChart("payoff-canvas", selection, reference || 0, this.scalpLotSize, !!onChain);
   }
 
   _bindScalper() {
@@ -604,17 +647,12 @@ class TerminalApp {
     this.atmPe = null;
 
     const bar = document.getElementById("power-scalper-bar");
-    const chartCol = document.getElementById("terminal-chart-col");
     const applyScalperLayout = (hidden) => {
       bar?.classList.toggle("hidden", hidden);
-      if (chartCol) {
-        chartCol.className = hidden
-          ? "lg:col-span-12 pro-card overflow-hidden"
-          : "lg:col-span-8 pro-card overflow-hidden";
-      }
+      document.getElementById("btn-toggle-scalper").setAttribute("aria-pressed", !hidden);
       requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());
     };
-    if (prefs.scalperHidden) applyScalperLayout(true);
+    applyScalperLayout(Boolean(prefs.scalperHidden));
 
     const slInput = document.getElementById("scalp-sl-pts");
     const tgtInput = document.getElementById("scalp-tgt-pts");
@@ -634,8 +672,11 @@ class TerminalApp {
     const syncLotSteppers = () => {
       const ceL = Math.max(1, Number(ceLotsIn?.value || 1));
       const peL = Math.max(1, Number(peLotsIn?.value || 1));
-      savePref("scalpCeLots", ceL);
-      savePref("scalpPeLots", peL);
+      if (this.savedLots !== `${ceL}:${peL}`) {
+        this.savedLots = `${ceL}:${peL}`;
+        savePref("scalpCeLots", ceL);
+        savePref("scalpPeLots", peL);
+      }
       const ceQ = document.getElementById("scalp-ce-qty");
       const peQ = document.getElementById("scalp-pe-qty");
       if (ceQ) ceQ.textContent = String(ceL * this.scalpLotSize);
@@ -675,32 +716,26 @@ class TerminalApp {
     document.getElementById("scalp-ce-select")?.addEventListener("change", (e) => {
       this.scalpCeStrike = Number(e.target.value);
       savePref("scalpCeStrike", this.scalpCeStrike);
-      if (this.chart.layoutMode !== "1x" && this.lastSnap?.chain) {
-        const r = this.lastSnap.chain.find((x) => x.strike === this.scalpCeStrike);
-        if (r?.CE?.symbol) this.chart.secondary.loadSymbol(r.CE.symbol, this.chart.resolution);
-      }
+      this._syncContracts(this.lastSnap);
+      if (this.atmCe) this.chart.secondary.loadSymbol(this.atmCe.symbol, this.chart.resolution);
     });
     document.getElementById("scalp-pe-select")?.addEventListener("change", (e) => {
       this.scalpPeStrike = Number(e.target.value);
       savePref("scalpPeStrike", this.scalpPeStrike);
-      if (this.chart.layoutMode === "3x" && this.lastSnap?.chain) {
-        const r = this.lastSnap.chain.find((x) => x.strike === this.scalpPeStrike);
-        if (r?.PE?.symbol) this.chart.tertiary.loadSymbol(r.PE.symbol, this.chart.resolution);
-      }
-    });
-
-    document.getElementById("btn-scalp-exit-all")?.addEventListener("click", async () => {
-      document.getElementById("btn-exit-all")?.click();
+      this._syncContracts(this.lastSnap);
+      if (this.atmPe) this.chart.tertiary.loadSymbol(this.atmPe.symbol, this.chart.resolution);
     });
 
     const fireScalp = async (leg, side, lots) => {
-      if (!leg) return showToast("Wait for live Fyers option data", "error");
+      if (!Number.isInteger(lots) || lots > 200) return showToast("Enter 1 to 200 whole lots", "error");
+      if (this.lastSnap?.stale || !leg) return showToast("Wait for live Fyers option data", "error");
+      if (![slInput, tgtInput, tslInput].every((input) => input.reportValidity())) return;
       const slPts = Number(slInput?.value || 0);
       const tgtPts = Number(tgtInput?.value || 0);
       const tslPts = Number(tslInput?.value || 0);
       const ltp = Number(leg.ltp || 0);
-      const sl_price = slPts > 0 ? (side === "BUY" ? Math.max(0.05, ltp - slPts) : ltp + slPts) : null;
-      const target_price = tgtPts > 0 ? (side === "BUY" ? ltp + tgtPts : Math.max(0.05, ltp - tgtPts)) : null;
+      const sl_price = slPts > 0 ? (side === "BUY" ? Math.max(leg.tick_size || .05, ltp - slPts) : ltp + slPts) : null;
+      const target_price = tgtPts > 0 ? (side === "BUY" ? ltp + tgtPts : Math.max(leg.tick_size || .05, ltp - tgtPts)) : null;
       const tsl_offset = tslPts > 0 ? tslPts : null;
 
       try {
@@ -719,7 +754,11 @@ class TerminalApp {
             tsl_offset,
           }),
         });
-        showToast(`Scalp ${order.side} ${order.strike} ${order.option_type} (${order.status})`, "success");
+        if (order.status === "REJECTED") showToast(order.rejection_reason, "error");
+        else {
+          audioAlerts.playOrderFill();
+          showToast(`${order.side} ${order.strike} ${order.option_type} · ${order.status}`, "success");
+        }
         this.positions.refresh();
         this.refreshPortfolio();
         this.journal.refresh();
@@ -736,12 +775,12 @@ class TerminalApp {
 
   _bindKeyboardShortcuts() {
     document.addEventListener("keydown", async (e) => {
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
       if (e.key === "Escape") {
-        const modals = ["modal-instruments", "modal-order", "modal-fyers", "modal-risk", "modal-sl", "modal-reset-confirm"];
-        const anyOpen = modals.some((id) => !document.getElementById(id)?.classList.contains("hidden"));
+        const anyOpen = document.querySelector("[role=dialog]:not(.hidden)");
         if (anyOpen) {
-          modals.forEach((id) => document.getElementById(id)?.classList.add("hidden"));
-        } else {
+          document.querySelector("[role=dialog]:not(.hidden)")?.classList.add("hidden");
+        } else if (!e.target.matches("input, textarea, select")) {
           try {
             const res = await apiFetch("/api/trading/orders/cancel-all", { method: "POST" });
             if (res.cancelled_orders > 0) {
@@ -760,120 +799,102 @@ class TerminalApp {
   }
 
   onWsStatus(connected) {
-    const dot = document.getElementById("ws-status-dot");
-    if (!dot) return;
-    if (!connected) {
-      dot.className = "w-2 h-2 rounded-full bg-red-500 animate-pulse";
+    if (!connected && this.lastSnap) this.onMarketSnapshot({ ...this.lastSnap, stale: true });
+  }
+
+  _syncContracts(snap) {
+    const chain = snap.connected ? snap.chain || [] : [];
+    for (const type of ["CE", "PE"]) {
+      const prefix = `scalp-${type.toLowerCase()}-`;
+      const key = type === "CE" ? "Ce" : "Pe";
+      const preferred = this[`scalp${key}Strike`];
+      const rows = chain.filter((row) => row[type]);
+      const row = rows.find((r) => r.strike === preferred) || rows.find((r) => r.is_atm) || rows[0];
+      const leg = row?.[type];
+      this[`atm${key}`] = leg;
+      if (leg) this[`scalp${key}Strike`] = row.strike;
+      syncOptions(document.getElementById(prefix + "select"),
+        rows.map((r) => [r.strike, `${r.strike} ${type}`]), row?.strike, "Strike");
+      for (const side of ["buy", "sell"]) {
+        document.getElementById(`btn-scalp-${side}-${type.toLowerCase()}`).disabled = !(leg?.ltp > 0) || snap.stale;
+      }
+      for (const field of ["label", "bid", "ask"]) {
+        const value = leg?.[field === "label" ? "ltp" : field];
+        document.getElementById(prefix + field).textContent = value > 0
+          ? (field === "label" ? "₹" : "") + fmtPrice(value) : "—";
+      }
+      if (!leg) document.getElementById(prefix + "margin").textContent = "—";
     }
+    this._syncScalpLots?.();
   }
 
   onMarketSnapshot(snap) {
     if (!snap) return;
-
-    const pill = document.getElementById("btn-fyers-pill");
-    const dot = document.getElementById("ws-status-dot");
-    const badge = document.getElementById("feed-badge");
-    const banner = document.getElementById("fyers-connect-banner");
-    const bannerMsg = document.getElementById("fyers-banner-msg");
-
-    if (snap.connected) {
-      const isReplay = snap.mode === "replay";
-      pill.className = isReplay
-        ? "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30"
-        : "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
-      dot.className = isReplay
-        ? "w-2 h-2 rounded-full bg-amber-400 animate-pulse"
-        : "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
-      badge.textContent = isReplay ? "REPLAY MODE" : "FYERS LIVE";
-      banner?.classList.add("hidden");
-      document.getElementById("stale-badge")?.classList.toggle("hidden", !snap.stale);
-    } else {
-      pill.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition";
-      dot.className = "w-2 h-2 rounded-full bg-amber-400";
-      const isExpired = Boolean(snap.error && String(snap.error).toLowerCase().includes("expir"));
-      badge.textContent = isExpired ? "TOKEN EXPIRED — RECONNECT" : (snap.configured ? "CONNECT FYERS" : "SETUP FYERS");
-      banner?.classList.remove("hidden");
-      document.getElementById("stale-badge")?.classList.add("hidden");
-      if (bannerMsg && snap.error) {
-        bannerMsg.textContent = isExpired
-          ? "Fyers Token Expired — click Connect Fyers OAuth to reconnect for today."
-          : `${snap.error}. Real-time Spot, Option Chain & Charts stream directly from Fyers API v3.`;
+    const replay = snap.mode !== "fyers";
+    document.body.dataset.mode = snap.mode;
+    if (this.lastSnap?.mode !== snap.mode) {
+      this.resetAlerts();
+      if (this.activeTab === "storage") this.refreshStorage();
+      if (this.lastSnap) {
+        this.positions.ordersKey = null;
+        this.positions.refresh();
+        this.journal.refresh();
+        this.refreshPortfolio();
       }
     }
-
-    if (snap.spot) {
-      const spotEl = document.getElementById("hdr-spot");
-      const chgEl = document.getElementById("hdr-spot-chg");
-      spotEl.textContent = Number(snap.spot.ltp).toFixed(2);
-      const chg = Number(snap.spot.change || 0);
-      const pct = Number(snap.spot.change_pct || 0);
-      chgEl.textContent = `${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${pct.toFixed(2)}%)`;
-      chgEl.className = `text-[11px] font-semibold ${chg >= 0 ? "text-up" : "text-down"}`;
+    const modeChanged = this.lastSnap && (this.lastSnap.mode !== snap.mode ||
+      this.lastSnap.underlying !== snap.underlying || this.lastSnap.expiry !== snap.expiry);
+    if (modeChanged) {
+      if (this.lastSnap.mode !== snap.mode) this.basketLegs = [];
+      this.scalpCeStrike = this.scalpPeStrike = null;
+      document.querySelector("#modal-order:not(.hidden)")?.classList.add("hidden");
     }
-    if (snap.atm_strike) document.getElementById("hdr-atm").textContent = String(snap.atm_strike);
-    if (snap.pcr != null) document.getElementById("hdr-pcr").textContent = String(snap.pcr);
-    const stradEl = document.getElementById("hdr-straddle");
-    const vixEl = document.getElementById("hdr-vix");
-    if (stradEl) stradEl.textContent = snap.atm_straddle != null ? `₹${Number(snap.atm_straddle).toFixed(1)}` : "--";
-    if (vixEl) vixEl.textContent = snap.india_vix != null ? String(snap.india_vix) : "--";
-
     this.lastSnap = snap;
-    if (snap.lot_size) this.scalpLotSize = snap.lot_size;
-    if (Array.isArray(snap.chain) && snap.chain.length > 0) {
-      const ceSel = document.getElementById("scalp-ce-select");
-      const peSel = document.getElementById("scalp-pe-select");
-      const atmStrike = snap.atm_strike || snap.chain[0].strike;
-      if (ceSel && ceSel.options.length === 0) {
-        ceSel.innerHTML = snap.chain.map((r) => `<option value="${r.strike}">${r.strike} CE</option>`).join("");
-        ceSel.value = String(this.scalpCeStrike || atmStrike);
-      }
-      if (peSel && peSel.options.length === 0) {
-        peSel.innerHTML = snap.chain.map((r) => `<option value="${r.strike}">${r.strike} PE</option>`).join("");
-        peSel.value = String(this.scalpPeStrike || atmStrike);
-      }
-      const ceTargetStrike = Number(ceSel?.value || atmStrike);
-      const peTargetStrike = Number(peSel?.value || atmStrike);
-      const ceRow = snap.chain.find((r) => r.strike === ceTargetStrike) || snap.chain.find((r) => r.is_atm);
-      const peRow = snap.chain.find((r) => r.strike === peTargetStrike) || snap.chain.find((r) => r.is_atm);
-      if (ceRow?.CE) {
-        this.atmCe = ceRow.CE;
-        const ceLbl = document.getElementById("scalp-ce-label");
-        const ceBid = document.getElementById("scalp-ce-bid");
-        const ceAsk = document.getElementById("scalp-ce-ask");
-        if (ceLbl) ceLbl.textContent = `₹${Number(ceRow.CE.ltp).toFixed(2)}`;
-        if (ceBid) ceBid.textContent = Number(ceRow.CE.bid || ceRow.CE.ltp).toFixed(2);
-        if (ceAsk) ceAsk.textContent = Number(ceRow.CE.ask || ceRow.CE.ltp).toFixed(2);
-      }
-      if (peRow?.PE) {
-        this.atmPe = peRow.PE;
-        const peLbl = document.getElementById("scalp-pe-label");
-        const peBid = document.getElementById("scalp-pe-bid");
-        const peAsk = document.getElementById("scalp-pe-ask");
-        if (peLbl) peLbl.textContent = `₹${Number(peRow.PE.ltp).toFixed(2)}`;
-        if (peBid) peBid.textContent = Number(peRow.PE.bid || peRow.PE.ltp).toFixed(2);
-        if (peAsk) peAsk.textContent = Number(peRow.PE.ask || peRow.PE.ltp).toFixed(2);
-      }
-      this._syncScalpLots?.();
+    this.receivedAt = performance.now();
+    this.scalpLotSize = snap.lot_size || this.scalpLotSize;
+    const el = (id) => document.getElementById(id);
+    document.body.dataset.feed = !snap.connected ? "offline" : replay ? "replay" : "live";
+    el("feed-badge").textContent = !snap.connected ? "Offline" : snap.stale ? "Paused" : snap.history ? "History" : replay ? "Simulated" : "Fyers live";
+    el("btn-fyers-pill").disabled = replay;
+    el("btn-replay-toggle").querySelector("span").textContent = snap.history ? "Replay" : replay
+      ? (snap.speed === 5 ? "Stop 5×" : "Replay 1×") : "Replay";
+    el("fyers-connect-banner").classList.toggle("hidden", snap.connected);
+    el("fyers-banner-msg").textContent = /expir/i.test(snap.error || "")
+      ? "Your Fyers session expired. Reconnect to resume live quotes."
+      : "Use live Fyers quotes or practise with simulated NIFTY prices.";
+    el("stale-badge").classList.toggle("hidden", !snap.connected || !snap.stale);
+    el("btn-open-order").disabled = !snap.connected || snap.stale || (!snap.direct && !snap.chain?.length);
+    el("card-instrument-picker").disabled = replay;
+    if (snap.underlying) {
+      el("hdr-underlying-name").textContent = snap.underlying === "NSE:NIFTY50-INDEX"
+        ? "NIFTY 50" : snap.underlying.split(":").pop().replace(/-(INDEX|EQ)$/, "");
     }
-
-    const totalOi = (snap.total_ce_oi || 0) + (snap.total_pe_oi || 0);
-    if (totalOi > 0) {
-      const cePct = Math.round((snap.total_ce_oi / totalOi) * 100);
-      const ceBar = document.getElementById("oi-bar-ce-pct");
-      const peBar = document.getElementById("oi-bar-pe-pct");
-      if (ceBar) ceBar.style.width = `${cePct}%`;
-      if (peBar) peBar.style.width = `${100 - cePct}%`;
+    else el("hdr-underlying-name").textContent = "Choose market";
+    const spot = snap.spot;
+    const change = Number(spot?.change || 0);
+    el("hdr-spot").textContent = spot ? Number(spot.ltp).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : "—";
+    el("hdr-spot-chg").textContent = spot && spot.change != null
+      ? `${change >= 0 ? "+" : ""}${change.toFixed(2)} (${Number(spot.change_pct || 0).toFixed(2)}%)` : spot ? "Last quote" : "No feed";
+    el("hdr-spot-chg").className = !spot ? "" : change >= 0 ? "text-up" : "text-down";
+    el("hdr-atm").textContent = snap.atm_strike || "—";
+    el("hdr-lot").textContent = snap.lot_size || "—";
+    el("hdr-pcr").textContent = snap.pcr ?? "—";
+    el("hdr-straddle").textContent = snap.atm_straddle != null ? fmtINR(snap.atm_straddle) : "—";
+    el("hdr-vix").textContent = snap.india_vix ?? "—";
+    syncOptions(el("expiry-select"), (snap.expiries || []).map((ex) => [ex.expiry, ex.date]), snap.expiry_ts);
+    if (replay) el("expiry-select").disabled = true;
+    for (const input of document.querySelectorAll(".protect input")) input.step = snap.chain?.[0]?.CE?.tick_size || .05;
+    this._syncContracts(snap);
+    if (this.activeTab === "chain") this.optionChain.render(snap);
+    if (this.activeTab === "basket" && (modeChanged || !this.lastPreview || this.receivedAt - this.lastPreview > 2000)) {
+      this.lastPreview = this.receivedAt;
+      const quotes = new Map(snap.chain.flatMap((row) => [row.CE, row.PE]).map((leg) => [leg.symbol, leg.ltp]));
+      for (const leg of this.basketLegs) leg.ltp = quotes.get(leg.symbol) ?? leg.ltp;
+      this._renderBasketAndPayoff();
     }
-
-    const expSel = document.getElementById("expiry-select");
-    if (expSel && Array.isArray(snap.expiries) && snap.expiries.length > 0 && expSel.options.length === 0) {
-      expSel.innerHTML = snap.expiries
-        .map((ex) => `<option value="${ex.expiry}" ${ex.expiry === snap.expiry_ts ? "selected" : ""}>${ex.date}</option>`)
-        .join("");
-    }
-
-    this.optionChain.render(snap);
+    document.getElementById("btn-exec-basket").disabled = !snap.connected || snap.stale || this.executingBasket;
     this.orderPanel.onSnapshot(snap);
+    updateWorkspace(this, snap);
     this.positions.onSnapshot(snap);
     const liveMtmEl = document.getElementById("scalp-live-mtm");
     const posMtmEl = document.getElementById("pos-total-mtm");
@@ -885,14 +906,17 @@ class TerminalApp {
   }
 
   async refreshPortfolio() {
+    const version = this.portfolioVersion = (this.portfolioVersion || 0)+1;
     try {
       const p = await apiFetch("/api/trading/portfolio");
+      if (version !== this.portfolioVersion) return;
+      this.orderPanel.marginConfig = p.margin_config;
       document.getElementById("hdr-avail-margin").textContent = fmtINR(p.available_margin);
       document.getElementById("hdr-blocked-margin").textContent = fmtINR(p.blocked_margin);
       document.getElementById("hdr-charges").textContent = fmtINR(p.total_charges);
       const pnlEl = document.getElementById("hdr-day-pnl");
       pnlEl.textContent = fmtINR(p.net_day_pnl);
-      pnlEl.className = `text-xs font-bold mt-0.5 block ${p.net_day_pnl >= 0 ? "text-up" : "text-down"}`;
+      pnlEl.className = p.net_day_pnl >= 0 ? "text-up" : "text-down";
 
       const ksBadge = document.getElementById("kill-switch-badge");
       if (ksBadge) {

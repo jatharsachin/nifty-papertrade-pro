@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
+import secrets
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
@@ -67,7 +68,7 @@ def extract_token_from_request(
 async def get_or_create_default_user(db: AsyncSession) -> User:
     from app.db.models import RiskSettings
 
-    result = await db.execute(select(User).order_by(User.id.asc()))
+    result = await db.execute(select(User).where(User.replay_owner_id.is_(None)).order_by(User.id.asc()))
     user = result.scalars().first()
     if user:
         return user
@@ -75,7 +76,7 @@ async def get_or_create_default_user(db: AsyncSession) -> User:
     user = User(
         username="local_trader",
         email="trader@local.papertrade",
-        password_hash=hash_password("local_papertrade"),
+        password_hash=hash_password(secrets.token_urlsafe(32)),
         virtual_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
         available_margin=settings.DEFAULT_VIRTUAL_CAPITAL,
         blocked_margin=0.0,
@@ -115,4 +116,6 @@ async def get_current_user(
                     return user
             except (ValueError, TypeError):
                 pass
+    if token or "authorization" in request.headers or settings.APP_ENV == "production":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Please sign in again")
     return await get_or_create_default_user(db)

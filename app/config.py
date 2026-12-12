@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     DEFAULT_DAILY_MAX_LOSS: float = 25_000.00
 
     # Paper Margin & Charges
+    FUTURES_MARGIN_FRACTION: float = 0.15
     OPTION_SELL_MARGIN_PER_LOT: float = 125_000.00
     HEDGE_MARGIN_BENEFIT_PCT: float = 0.55
     BROKERAGE_PER_ORDER: float = 20.00

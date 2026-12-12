@@ -1,3 +1,4 @@
+import {fmtPrice} from "./api.js";
 import { loadPrefs, savePref } from "./api.js";
 
 function fmtLakh(val) {
@@ -134,7 +135,10 @@ export class OptionChainController {
   render(snap) {
     if (!this.tbody || !snap) return;
     if (!snap.connected || !Array.isArray(snap.chain) || snap.chain.length === 0) {
-      this.tbody.innerHTML = "";
+      this.lastChain = null;
+      this.tbody.innerHTML = '<tr><td colspan="11" class="text-center">' +
+        (snap.direct ? "Choose Option chain in Markets to browse strikes." : "Connect Fyers or start replay to see option prices.") +
+        '</td></tr>';
       this._renderedKey = "";
       return;
     }
@@ -172,12 +176,17 @@ export class OptionChainController {
       }
     }
 
+    if (!rows.length) {
+      this.tbody.innerHTML = '<tr><td colspan="11" class="text-center">No matching strikes</td></tr>';
+      this._renderedKey = "";
+      return;
+    }
     let maxOi = 1;
     for (const r of rows) {
       maxOi = Math.max(maxOi, r.CE?.oi || 0, r.PE?.oi || 0);
     }
 
-    const key = `${snap.expiry}|${snap.atm_strike}|${rows.map((r) => r.strike).join(",")}`;
+    const key = `${snap.underlying}|${snap.expiry}|${snap.atm_strike}|${rows.map((r) => r.strike).join(",")}`;
     if (key !== this._renderedKey) {
       this._renderedKey = key;
       this.tbody.innerHTML = rows
@@ -210,9 +219,9 @@ export class OptionChainController {
                   </div>
                 </div>
               </td>
-              <td class="text-right font-semibold text-white ${ceItm}" data-f="ce-ltp">${Number(ce.ltp || 0).toFixed(2)}</td>
+              <td class="text-right font-semibold text-white ${ceItm}" data-f="ce-ltp">${fmtPrice(ce.ltp || 0)}</td>
               <td class="text-center bg-[#141a26] border-x border-slate-800/80">${strikePill}</td>
-              <td class="text-left font-semibold text-white ${peItm}" data-f="pe-ltp">${Number(pe.ltp || 0).toFixed(2)}</td>
+              <td class="text-left font-semibold text-white ${peItm}" data-f="pe-ltp">${fmtPrice(pe.ltp || 0)}</td>
               <td class="${peItm}">
                 <div class="oi-bar-wrap-pe">
                   <div class="oi-bar-pill-pe" data-f="pe-bar" style="width:${peOiPct}%"></div>
@@ -247,9 +256,9 @@ export class OptionChainController {
       tr.querySelector('[data-f="ce-oipct"]').innerHTML = fmtChgPct(ce.oi, ce.oi_change);
       tr.querySelector('[data-f="ce-oi"]').textContent = fmtLakh(ce.oi);
       tr.querySelector('[data-f="ce-bar"]').style.width = `${ceOiPct}%`;
-      tr.querySelector('[data-f="ce-ltp"]').textContent = Number(ce.ltp || 0).toFixed(2);
+      tr.querySelector('[data-f="ce-ltp"]').textContent = fmtPrice(ce.ltp || 0);
 
-      tr.querySelector('[data-f="pe-ltp"]').textContent = Number(pe.ltp || 0).toFixed(2);
+      tr.querySelector('[data-f="pe-ltp"]').textContent = fmtPrice(pe.ltp || 0);
       tr.querySelector('[data-f="pe-bar"]').style.width = `${peOiPct}%`;
       tr.querySelector('[data-f="pe-oi"]').textContent = fmtLakh(pe.oi);
       tr.querySelector('[data-f="pe-oipct"]').innerHTML = fmtChgPct(pe.oi, pe.oi_change);

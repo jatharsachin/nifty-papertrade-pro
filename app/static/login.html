@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Login — NIFTY PaperTrade Pro</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/static/vendor/utilities.css" />
   <link rel="stylesheet" href="/static/css/styles.css" />
 </head>
 <body class="min-h-screen flex items-center justify-center p-4">
@@ -61,7 +61,7 @@
     const errBox = document.getElementById("auth-error");
 
     function showError(msg) {
-      errBox.textContent = msg;
+      errBox.textContent = Array.isArray(msg) ? msg.map((error) => error.msg).join(", ") : msg;
       errBox.classList.remove("hidden");
     }
     function clearError() {

@@ -1,3 +1,4 @@
+import time
 import uuid
 from fastapi.testclient import TestClient
 
@@ -5,7 +6,7 @@ from app.main import app
 from app.market.ws_manager import market_manager
 
 
-def test_full_auth_market_and_trading_flow():
+def test_full_auth_market_and_trading_flow(monkeypatch):
     with TestClient(app) as client:
         h = client.get("/health")
         assert h.status_code == 200
@@ -37,7 +38,11 @@ def test_full_auth_market_and_trading_flow():
 
         # Simulate an incoming Fyers WebSocket tick in memory for order engine verification
         sym = "NSE:NIFTY26121724350CE"
-        market_manager.latest_ticks[sym] = {"symbol": sym, "ltp": 145.5}
+        from app.market.symbol_master import Contract, symbol_master
+        monkeypatch.setitem(symbol_master.contracts, sym, Contract(
+            sym, "Nifty call", "NIFTY", "NSE_FO", "CE", 75, .05, "2026-12-17", 24350))
+        market_manager.latest_snapshot["connected"] = True
+        market_manager.latest_ticks[sym] = {"symbol": sym, "ltp": 145.5, "received_at": time.time()}
 
         ord_res = client.post(
             "/api/trading/orders",
@@ -66,3 +71,18 @@ def test_full_auth_market_and_trading_flow():
         j_res = client.get("/api/trading/journal", headers=headers)
         assert j_res.status_code == 200
         assert j_res.json()["summary"]["total_trades"] == 1
+
+
+def test_bad_token_never_opens_a_different_account():
+    with TestClient(app) as client:
+        res = client.get("/api/auth/me", headers={"Authorization": "Bearer invalid"})
+        assert res.status_code == 401
+        assert "login-form" in client.get("/login").text
+
+
+def test_password_length_in_bytes_is_validated():
+    with TestClient(app, raise_server_exceptions=False) as client:
+        res = client.post("/api/auth/register", json={
+            "username": "length_check", "email": "length@test.com", "password": "अ" * 30,
+        })
+        assert res.status_code == 422

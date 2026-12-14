@@ -3,7 +3,7 @@ import { scopePreferences, apiFetch, escapeHTML, fmtPrice, fmtINR, loadPrefs, sa
 import { audioAlerts } from "./audio.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
-import { OptionChainController } from "./option_chain.js";
+import { OptionChainController } from "./option_chain.js?v=20261214b";
 import { OrderPanelController } from "./order_panel.js";
 import { renderPayoffChart } from "./payoff.js";
 import { PositionsController } from "./positions.js";
@@ -969,6 +969,7 @@ class TerminalApp {
     if (replay) el("expiry-select").disabled = true;
     for (const input of document.querySelectorAll(".protect input")) input.step = snap.chain?.[0]?.CE?.tick_size || .05;
     this._syncContracts(snap);
+    this.optionChain.updateMaxPain(snap);
     if (this.activeTab === "chain") this.optionChain.render(snap);
     if (this.activeTab === "basket" && (modeChanged || !this.lastPreview || this.receivedAt - this.lastPreview > 2000)) {
       this.lastPreview = this.receivedAt;

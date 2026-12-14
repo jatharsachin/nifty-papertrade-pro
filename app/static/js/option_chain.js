@@ -1,6 +1,28 @@
 import {fmtPrice} from "./api.js";
 import { loadPrefs, savePref } from "./api.js";
 
+const strikeFormat = new Intl.NumberFormat("en-IN", {maximumFractionDigits: 4});
+
+export function maxPainStrike(snap) {
+  if (!snap?.connected || snap.stale || snap.direct || snap.history ||
+      !Array.isArray(snap.chain) || snap.chain.length < 2) return null;
+  let calls = 0, puts = 0;
+  for (const {strike, CE, PE} of snap.chain) {
+    if (!Number.isFinite(strike) || strike <= 0 || !Number.isFinite(CE?.oi) ||
+        !Number.isFinite(PE?.oi) || CE.oi < 0 || PE.oi < 0) return null;
+    calls += CE.oi;
+    puts += PE.oi;
+  }
+  if (!calls || !puts) return null;
+  // Total intrinsic payout reaches its minimum when its slope first turns nonnegative.
+  let slope = -puts;
+  for (const {strike, CE, PE} of [...snap.chain].sort((a,b) => a.strike - b.strike)) {
+    slope += CE.oi + PE.oi;
+    if (slope >= 0) return strike;
+  }
+  return null;
+}
+
 function fmtLakh(val) {
   return (Number(val || 0) / 100000).toFixed(1);
 }
@@ -103,23 +125,13 @@ export class OptionChainController {
     });
   }
 
-  _computeMaxPain(rows) {
-    if (!rows || rows.length === 0) return null;
-    let bestStrike = rows[0].strike;
-    let minPain = Infinity;
-    for (const cand of rows) {
-      const s = cand.strike;
-      let pain = 0;
-      for (const r of rows) {
-        if (s > r.strike) pain += (s - r.strike) * (r.CE?.oi || 0);
-        if (s < r.strike) pain += (r.strike - s) * (r.PE?.oi || 0);
-      }
-      if (pain < minPain) {
-        minPain = pain;
-        bestStrike = s;
-      }
+  updateMaxPain(snap) {
+    const strike = maxPainStrike(snap);
+    const value = strike == null ? "--" : strikeFormat.format(strike);
+    for (const id of ["market-max-pain", "oc-max-pain"]) {
+      const field = document.getElementById(id);
+      if (field && field.textContent !== value) field.textContent = value;
     }
-    return bestStrike;
   }
 
   _daysToExpiry(expStr) {
@@ -145,10 +157,6 @@ export class OptionChainController {
 
     this.lastChain = snap;
     const spot = snap.spot?.ltp || 0;
-
-    const mpEl = document.getElementById("oc-max-pain");
-    const maxPain = this._computeMaxPain(snap.chain);
-    if (mpEl && maxPain) mpEl.textContent = String(maxPain);
 
     const atmFull = snap.chain.find((r) => r.is_atm);
     const ivEl = document.getElementById("oc-atm-iv");

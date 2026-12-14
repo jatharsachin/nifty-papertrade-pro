@@ -53,3 +53,20 @@ test("future and stock payoff use contract units", () => {
   assert.deepEqual(result.breakevens, [5300]);
   assert.equal(payoff.expiryPayoff([{...future,option_type:"EQ",side:"SELL",units:1}],75).profit(5299),2);
 });
+
+import { maxPainStrike } from "../app/static/js/option_chain.js";
+
+test("Max Pain follows OI across the full unsorted chain and picks the lower tie", () => {
+  const row = (strike, ce, pe) => ({strike, CE:{oi:ce}, PE:{oi:pe}});
+  const snap = {connected:true, chain:[row(110,1,4),row(100,3,1),row(105.5,5,3)]};
+  assert.equal(maxPainStrike(snap),105.5);
+  snap.chain[0].PE.oi = 9;
+  assert.equal(maxPainStrike(snap),110);
+  snap.chain[0].PE.oi = 8;
+  assert.equal(maxPainStrike(snap),105.5);
+  for (const state of [{stale:true},{connected:false},{direct:true},{history:true},
+    {chain:[]},{chain:[row(1,0,0),row(2,0,0)]},{chain:[row(1,2,0),row(2,4,0)]},
+    {chain:[row(1,2,3),row(2,undefined,4)]}]) {
+    assert.equal(maxPainStrike({...snap,...state}),null);
+  }
+});

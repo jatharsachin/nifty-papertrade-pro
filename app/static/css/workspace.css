@@ -2,6 +2,8 @@
 .row-tools:not(.hidden) {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .row-tools :is(input, select), .dialog-panel :is(input:not([type=checkbox]), select), .builder select, .close-field input {padding:7px 10px; font-size:13px; min-height:34px}
 .market-tools {font-size:12px; color:var(--text-secondary)}
+.market-pain {display:inline-flex; align-items:center; gap:7px; margin-right:6px; white-space:nowrap; font-weight:600}
+.market-pain strong {color:var(--accent); font-size:14px; font-variant-numeric:tabular-nums}
 #markets {color:var(--accent)}
 #book-name {margin-right:auto; font-weight:600}
 #history-bar {padding:10px 14px; font-size:13px; font-variant-numeric:tabular-nums}
@@ -77,7 +79,9 @@ body.compact {--gap:8px}
 @media(max-width:710px) {
  .market-tools {justify-content:space-between}
  #customize span {display:none}
- #book-name {order:5; width:100%}
+ #book-name {order:5}
+ .market-pain {order:6; margin-right:0}
+ .market-tools::before {content:""; order:4; flex-basis:100%; margin-top:-8px}
  .market-tools .control,.leg .control {padding:0 8px; font-size:12px; gap:4px}
  .market-tools .icon {width:14px}
  .analysis {padding:12px}

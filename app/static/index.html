@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/utilities.css" />
   <link rel="stylesheet" href="/static/css/styles.css" />
   <script defer src="/static/vendor/lightweight-charts-4.2.0.js"></script>
-  <link rel="stylesheet" href="/static/css/workspace.css" />
+  <link rel="stylesheet" href="/static/css/workspace.css?v=20261214b" />
 </head>
 <body class="desk" data-feed="offline">
   <header class="topbar">
@@ -33,6 +33,7 @@
     <section class="market-tools row-tools">
       <button id="markets" class="control"><svg class="icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Markets</button>
       <span id="book-name">Paper only · FYERS</span>
+      <span class="market-pain" title="Calculated from available option-chain open interest for the selected expiry">Max Pain <strong id="market-max-pain">--</strong></span>
       <button class="control" id="history-open"><svg class="icon" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l4 2"/></svg>History</button>
       <button class="control" id="alerts-open"><svg class="icon" viewBox="0 0 24 24"><path d="M5 10a7 7 0 0 1 14 0l2 7H3zM9 20q3 3 6 0"/></svg>Alerts <b id="alert-count"></b></button>
       <button class="control" id="customize" title="Dashboard &amp; theme" aria-label="Dashboard &amp; theme"><svg class="icon" viewBox="0 0 24 24"><path d="M3 4h7v9H3zM14 4h7v5h-7zM3 17h7v3H3zM14 13h7v7h-7z"/></svg><span>Display</span></button>
@@ -789,6 +790,6 @@
 
   <div role="status" aria-live="polite" id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214"></script>
+  <script type="module" src="/static/js/app.js?v=20261214b"></script>
 </body>
 </html>

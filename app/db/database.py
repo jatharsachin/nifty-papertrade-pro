@@ -72,6 +72,8 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         if settings.DATABASE_URL.startswith("sqlite"):
             migrations = [
+                ("users", "plan", "VARCHAR(12) NOT NULL DEFAULT 'standard'"),
+                ("users", "session_id", "VARCHAR(64)"),
                 ("users", "replay_owner_id", "INTEGER"),
                 ("risk_settings", "commodity_close", "VARCHAR(5) NOT NULL DEFAULT '23:15'"),
                 ("risk_settings", "currency_close", "VARCHAR(5) NOT NULL DEFAULT '16:45'"),
@@ -101,6 +103,9 @@ async def init_db() -> None:
 
         elif engine.dialect.name == "postgresql":
             for statement in (
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS plan VARCHAR(12) NOT NULL DEFAULT 'standard'",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS session_id VARCHAR(64)",
+                "ALTER TABLE fyers_app_config ALTER COLUMN secret_id TYPE TEXT",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS replay_owner_id INTEGER",
                 "ALTER TABLE risk_settings ADD COLUMN IF NOT EXISTS commodity_close VARCHAR(5) NOT NULL DEFAULT '23:15'",
                 "ALTER TABLE risk_settings ADD COLUMN IF NOT EXISTS currency_close VARCHAR(5) NOT NULL DEFAULT '16:45'",

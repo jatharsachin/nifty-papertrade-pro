@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: papertrade-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: off
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: PUBLIC_ORIGIN
+        sync: false
+      - key: SOCKET_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: ENABLE_FYERS
+        value: "false"

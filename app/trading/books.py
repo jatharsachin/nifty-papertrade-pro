@@ -10,26 +10,26 @@ from app.auth.security import get_current_user
 from app.db.database import AsyncSessionLocal, get_db
 from app.db.models import Order, Position, PriceAlert, RiskSettings, User
 
+from app.market.sessions import active_market
+
 _creation_lock = asyncio.Lock()
-feed_changes = asyncio.Lock()
 
 
-async def stable_feed(request: Request):
+async def stable_feed(request: Request, market_manager=Depends(active_market)):
     """Keep order writes on the same paper book through commit."""
-    from app.market.ws_manager import market_manager
 
     if request.method == "GET":
         yield
         return
-    async with feed_changes:
+    async with market_manager.feed_changes:
         expected = request.headers.get("X-Paper-Feed")
         if expected and expected != market_manager.mode:
             raise HTTPException(409, "The market feed changed. Review the order again.")
         yield
 
 
-async def trading_account(db: AsyncSession = Depends(get_db), owner: User = Depends(get_current_user)):
-    from app.market.ws_manager import market_manager
+async def trading_account(db: AsyncSession = Depends(get_db), owner: User = Depends(get_current_user),
+                          market_manager=Depends(active_market)):
 
     if market_manager.mode == "fyers":
         return owner
@@ -48,14 +48,15 @@ async def trading_account(db: AsyncSession = Depends(get_db), owner: User = Depe
 
 
 class AlertMonitor:
-    def __init__(self):
+    def __init__(self, owner_id):
+        self.owner_id = owner_id
         self.watched = set()
         self.practice = False
         self.lock = asyncio.Lock()
 
     async def reload(self, practice):
         async with AsyncSessionLocal() as db:
-            account = User.replay_owner_id.is_not(None) if practice else User.replay_owner_id.is_(None)
+            account = User.replay_owner_id == self.owner_id if practice else User.id == self.owner_id
             self.practice = practice
             self.watched = set(await db.scalars(select(PriceAlert.symbol).join(User).where(
                 account, PriceAlert.fired_at.is_(None))))
@@ -68,7 +69,7 @@ class AlertMonitor:
         if not relevant:
             return
         async with self.lock, AsyncSessionLocal() as db:
-            account = User.replay_owner_id.is_not(None) if self.practice else User.replay_owner_id.is_(None)
+            account = User.replay_owner_id == self.owner_id if self.practice else User.id == self.owner_id
             alerts = await db.scalars(select(PriceAlert).join(User).where(
                 account, PriceAlert.fired_at.is_(None), PriceAlert.symbol.in_(relevant)))
             keep = set()
@@ -81,6 +82,3 @@ class AlertMonitor:
                     keep.add(alert.symbol)
             await db.commit()
             self.watched.difference_update(relevant - keep)
-
-
-monitor = AlertMonitor()

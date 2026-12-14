@@ -1,20 +1,21 @@
+import secrets
 import asyncio
 import time
 import logging
 from datetime import datetime, timezone
-from html import escape
 from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.security import get_current_user
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal, get_db
-from app.db.models import User
-from app.market.fyers_client import NIFTY_SPOT_SYMBOL, fyers_service
+from app.db.models import User, FyersAppConfig, FyersToken
+from app.market.fyers_client import NIFTY_SPOT_SYMBOL, FyersClientService
 from app.market.greeks import (
     calculate_greeks,
     calculate_pcr,
@@ -23,8 +24,9 @@ from app.market.greeks import (
 from app.market.replay_feed import ReplayMarketFeed
 from app.market.symbol_master import IST, Contract, symbol_master
 from app.market.history import HistoryRequest, Playback, fetch_day
-from app.trading.books import feed_changes, monitor
-from app.trading.order_engine import order_engine
+from app.trading.books import AlertMonitor
+from app.market.sessions import active_market
+from app.trading.order_engine import OrderEngine
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -35,7 +37,14 @@ TickListener = Callable[[dict[str, dict[str, Any]]], Awaitable[None]]
 class MarketFeedManager:
     """Fyers option chain and socket feeds, or an explicitly selected simulated replay."""
 
-    def __init__(self) -> None:
+    def __init__(self, owner_id=None) -> None:
+        self.owner_id = owner_id
+        self.broker = FyersClientService()
+        self.monitor = AlertMonitor(owner_id)
+        self.engine = OrderEngine()
+        self.engine.owner_id = owner_id
+        self.feed_changes = asyncio.Lock()
+        self.oauth_state = None
         self.mode: str = "fyers"
         self.access_token: Optional[str] = None
         self.active_underlying: str = NIFTY_SPOT_SYMBOL
@@ -51,7 +60,7 @@ class MarketFeedManager:
         self.latest_snapshot: dict[str, Any] = self._disconnected_snapshot()
         self.last_tick_ts: float = 0.0
         self.ws_clients: set[WebSocket] = set()
-        self.tick_listeners: list[TickListener] = []
+        self.tick_listeners: list[TickListener] = [self.monitor.on_ticks, self.engine.on_ticks]
         self.selected_expiry_ts: str = ""
         self.expiries: list[dict[str, str]] = []  # [{"date": "YYYY-MM-DD", "expiry": "..."}]
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -65,10 +74,10 @@ class MarketFeedManager:
         return {
             "timestamp": time.time(),
             "mode": "fyers",
-            "configured": fyers_service.is_configured(),
+            "configured": self.broker.is_configured(),
             "connected": False,
             "stale": True,
-            "error": error or ("FYERS_APP_ID / FYERS_SECRET_ID not set in .env" if not fyers_service.is_configured() else "Fyers API not authenticated for today"),
+            "error": error or ("Configure your own FYERS account in Settings" if not self.broker.is_configured() else "Fyers API not authenticated for today"),
             "underlying": self.active_underlying,
             "query_symbol": self.active_underlying,
             "lot_size": None,
@@ -117,12 +126,12 @@ class MarketFeedManager:
         if self._running:
             return
         self._running = True
-        self._subscribed_symbols.update(await monitor.reload(False))
+        self._subscribed_symbols.update(await self.monitor.reload(False))
         self._loop = asyncio.get_running_loop()
 
-        # Check if any user already has a valid Fyers token for today
+        # Never fall back to another account or server-wide credentials.
         async with AsyncSessionLocal() as db:
-            token = await fyers_service.get_any_active_token(db)
+            token = await self.broker.get_active_access_token(db, self.owner_id) if settings.ENABLE_FYERS else None
             if token:
                 await self.activate_fyers(token)
             else:
@@ -167,7 +176,7 @@ class MarketFeedManager:
         self._subscribed_symbols.clear()
 
     def _start_fyers_socket(self) -> None:
-        if not self.access_token or not fyers_service.is_configured():
+        if not self.access_token or not self.broker.is_configured():
             return
         symbols = set(self._subscribed_symbols)
         self._close_fyers_socket()
@@ -175,10 +184,10 @@ class MarketFeedManager:
         try:
             from fyers_apiv3.FyersWebsocket import data_ws
 
-            full_token = f"{fyers_service.get_app_id()}:{self.access_token}"
+            full_token = f"{self.broker.get_app_id()}:{self.access_token}"
 
             def on_message(message: dict[str, Any]) -> None:
-                if self._loop and self._running:
+                if self._loop and self._running and self.access_token and self._fyers_socket is socket:
                     asyncio.run_coroutine_threadsafe(self._handle_ws_tick(message), self._loop)
 
             def on_error(message: Any) -> None:
@@ -193,7 +202,11 @@ class MarketFeedManager:
                     self._fyers_socket.subscribe(symbols=symbols, data_type="SymbolUpdate")
                     self._fyers_socket.keep_running()
 
-            self._fyers_socket = data_ws.FyersDataSocket(
+            # The SDK caches a singleton per class. Keep its cache private to this account.
+            class AccountSocket(data_ws.FyersDataSocket):
+                _instance = None
+
+            socket = AccountSocket(
                 access_token=full_token,
                 log_path="",
                 litemode=False,
@@ -204,7 +217,8 @@ class MarketFeedManager:
                 on_error=on_error,
                 on_message=on_message,
             )
-            self._fyers_socket.connect()
+            self._fyers_socket = socket
+            socket.connect()
         except Exception as exc:
             self._last_error = f"Fyers WebSocket error: {exc}"
 
@@ -231,7 +245,7 @@ class MarketFeedManager:
         selection = (self.active_underlying, self.selected_expiry_ts, self.access_token)
         query_sym = symbol_master.resolve_optionchain_symbol(self.active_underlying)
         resp = await asyncio.to_thread(
-            fyers_service.fetch_option_chain_sync,
+            self.broker.fetch_option_chain_sync,
             self.access_token,
             query_sym,
             15,
@@ -433,7 +447,7 @@ class MarketFeedManager:
     async def _refresh_direct(self):
         item = self.direct
         await self.subscribe({item.symbol})
-        if self.direct is not item or self.mode != "fyers":
+        if not self.access_token or self.direct is not item or self.mode != "fyers":
             return
         cached = self.latest_ticks.get(item.symbol)
         if cached and time.time() - cached.get("received_at", 0) <= settings.STALE_TICK_THRESHOLD_SEC:
@@ -441,9 +455,9 @@ class MarketFeedManager:
             self.latest_snapshot = self.direct_snapshot(item, cached)
             await self._broadcast(self.latest_snapshot)
             return
-        model = fyers_service.get_model(self.access_token)
+        model = self.broker.get_model(self.access_token)
         response = await asyncio.to_thread(model.quotes, data={"symbols": item.symbol})
-        if self.direct is not item or self.mode != "fyers":
+        if not self.access_token or self.direct is not item or self.mode != "fyers":
             return
         values = next((d.get("v", {}) for d in response.get("d", []) if d.get("s") == "ok"), {})
         if not is_valid_price(values.get("lp")):
@@ -474,11 +488,14 @@ class MarketFeedManager:
         if not -2 <= time.time() - stamp <= settings.STALE_TICK_THRESHOLD_SEC:
             return
         ltp_val = symbol_master.price(sym, float(ltp))
-        existing = self.latest_ticks.get(sym, {"symbol": sym})
+        existing = self.latest_ticks.get(sym, {"symbol": sym}).copy()
         if stamp < existing.get("received_at", 0):
             return
         existing["ltp"] = ltp_val
         existing["received_at"] = stamp
+        for field in ("bid", "ask"):
+            if field + "_price" in msg and not is_valid_price(msg[field + "_price"]):
+                existing.pop(field, None)
         if is_valid_price(msg.get("bid_price")):
             existing["bid"] = symbol_master.price(sym, float(msg["bid_price"]))
         if is_valid_price(msg.get("ask_price")):
@@ -496,7 +513,7 @@ class MarketFeedManager:
         active = sym == self.latest_snapshot.get("query_symbol") or any(
             sym in (r["CE"]["symbol"], r["PE"]["symbol"]) for r in self.latest_snapshot.get("chain", []))
         if active:
-            self.last_tick_ts = stamp
+            self.last_tick_ts = max(self.last_tick_ts, stamp)
 
         # Update snapshot in-place for instant UI streaming
         if sym in (self.active_underlying, symbol_master.resolve_optionchain_symbol(self.active_underlying)) and self.latest_snapshot.get("spot"):
@@ -507,11 +524,10 @@ class MarketFeedManager:
                 self.latest_snapshot["spot"]["change_pct"] = existing["change_pct"]
         else:
             for row in self.latest_snapshot.get("chain", []):
-                if row["CE"]["symbol"] == sym:
-                    row["CE"]["ltp"] = ltp_val
-                    break
-                if row["PE"]["symbol"] == sym:
-                    row["PE"]["ltp"] = ltp_val
+                leg = next((row[k] for k in ("CE", "PE") if row[k]["symbol"] == sym), None)
+                if leg is not None:
+                    for field in ("ltp", "bid", "ask", "volume", "received_at"):
+                        leg[field] = existing.get(field)
                     break
 
         atm = next((row for row in self.latest_snapshot.get("chain", []) if row["is_atm"]), None)
@@ -560,7 +576,6 @@ class MarketFeedManager:
             self.ws_clients.discard(ws)
 
     async def add_client(self, ws: WebSocket) -> None:
-        await ws.accept()
         self.ws_clients.add(ws)
         if self.latest_snapshot:
             try:
@@ -603,7 +618,7 @@ class MarketFeedManager:
         from app.db.models import Order, Position
 
         async with AsyncSessionLocal() as db:
-            account = User.replay_owner_id.is_(None) if self.mode == "fyers" else User.replay_owner_id.is_not(None)
+            account = User.id == self.owner_id if self.mode == "fyers" else User.replay_owner_id == self.owner_id
             if (await db.scalar(select(Position.id).join(User).where(account, Position.is_open.is_(True)).limit(1))
                     or await db.scalar(select(Order.id).join(User).where(account, Order.status == "OPEN").limit(1))):
                 raise HTTPException(409, "Exit open positions and cancel pending orders before changing feeds.")
@@ -612,11 +627,11 @@ class MarketFeedManager:
         self.mode = mode
         self.latest_ticks.clear()
         self.last_tick_ts = 0
-        order_engine.practice = mode != "fyers"
-        order_engine.simulated = mode == "replay"
-        order_engine._pending_prices.clear()
-        watch = await monitor.reload(order_engine.practice)
-        if not order_engine.practice:
+        self.engine.practice = mode != "fyers"
+        self.engine.simulated = mode == "replay"
+        self.engine._pending_prices.clear()
+        watch = await self.monitor.reload(self.engine.practice)
+        if not self.engine.practice:
             await self.subscribe(watch)
 
     async def start_history(self, playback):
@@ -727,7 +742,7 @@ class MarketFeedManager:
         return {"mode": "fyers"}
 
 
-market_manager = MarketFeedManager()
+
 
 router = APIRouter(prefix="/api/market", tags=["market"])
 
@@ -746,7 +761,7 @@ async def list_instruments(
     q: str = Query(default=""),
     segment: str = Query(default="ALL"),
     kind: str = Query(default="ALL"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
     await symbol_master.ensure_loaded()
     items = await asyncio.to_thread(symbol_master.search, q, segment, 80, kind)
@@ -754,7 +769,7 @@ async def list_instruments(
 
 
 @router.post("/history/start")
-async def start_history(body: HistoryRequest, current_user: User = Depends(get_current_user)):
+async def start_history(body: HistoryRequest, current_user: User = Depends(get_current_user), market_manager=Depends(active_market)):
     await symbol_master.ensure_loaded()
     item = symbol_master.contracts.get(body.symbol)
     if not item or item.option_type == "IDX":
@@ -765,7 +780,7 @@ async def start_history(body: HistoryRequest, current_user: User = Depends(get_c
     if candles is None:
         if not market_manager.access_token:
             raise HTTPException(400, "Connect FYERS for historical data or select a CSV file.")
-        model = fyers_service.get_model(market_manager.access_token)
+        model = market_manager.broker.get_model(market_manager.access_token)
         try:
             candles = await asyncio.to_thread(fetch_day, model, item.symbol, body.day)
         except HTTPException:
@@ -773,7 +788,7 @@ async def start_history(body: HistoryRequest, current_user: User = Depends(get_c
         except Exception as exc:
             raise HTTPException(502, "FYERS history request failed. Retry or import a CSV.") from exc
     playback = Playback(item, body.day, candles, "CSV" if body.candles else "FYERS")
-    async with feed_changes:
+    async with market_manager.feed_changes:
         await market_manager.require_flat()
         return await market_manager.start_history(playback)
 
@@ -784,7 +799,7 @@ class PlaybackControl(BaseModel):
 
 
 @router.post("/history/control")
-async def control_history(body: PlaybackControl, current_user: User = Depends(get_current_user)):
+async def control_history(body: PlaybackControl, current_user: User = Depends(get_current_user), market_manager=Depends(active_market)):
     return await market_manager.control_history(body.action, body.speed)
 
 
@@ -795,17 +810,17 @@ class ReplayStartRequest(BaseModel):
 @router.post("/replay/start")
 async def api_start_replay(
     body: ReplayStartRequest = ReplayStartRequest(),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
-    async with feed_changes:
+    async with market_manager.feed_changes:
         if market_manager.mode == "fyers":
             await market_manager.require_flat()
         return await market_manager.start_replay(body.speed)
 
 
 @router.post("/replay/stop")
-async def api_stop_replay(current_user: User = Depends(get_current_user)):
-    async with feed_changes:
+async def api_stop_replay(current_user: User = Depends(get_current_user), market_manager=Depends(active_market)):
+    async with market_manager.feed_changes:
         await market_manager.require_flat()
         return await market_manager.stop_replay()
 
@@ -813,14 +828,22 @@ async def api_stop_replay(current_user: User = Depends(get_current_user)):
 @router.post("/underlying")
 async def change_underlying(
     body: UnderlyingRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
     return await market_manager.set_underlying(body.underlying.strip(), body.direct)
 
 
+def oauth_url(market):
+    if not settings.ENABLE_FYERS:
+        raise HTTPException(403, "FYERS connections are disabled on this deployment")
+    state = secrets.token_urlsafe(32)
+    market.oauth_state = (state.encode(), time.monotonic() + 600)
+    return market.broker.generate_auth_url(state=state)
+
+
 class FyersConfigRequest(BaseModel):
-    app_id: str
-    secret_id: str
+    app_id: str = Field(max_length=128)
+    secret_id: str = Field(max_length=128)
     redirect_uri: str
 
 
@@ -828,22 +851,32 @@ class FyersConfigRequest(BaseModel):
 async def save_fyers_config(
     body: FyersConfigRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
+    if not settings.ENABLE_FYERS:
+        raise HTTPException(403, "FYERS connections disabled")
+    if body.redirect_uri != settings.PUBLIC_ORIGIN + "/api/market/fyers/callback":
+        raise HTTPException(400, "Use the registered website callback")
+    if market_manager.access_token:
+        status = await market_manager.broker.get_token_status(db, current_user.id)
+        if status["connected"]:
+            raise HTTPException(409, "Disconnect the current FYERS account first")
     if not body.app_id.strip() or not body.secret_id.strip():
         raise HTTPException(status_code=400, detail="App ID and Secret ID are required")
-    await fyers_service.save_app_config(
+    await market_manager.broker.save_app_config(
         db, current_user.id, body.app_id, body.secret_id, body.redirect_uri
     )
     market_manager.latest_snapshot["configured"] = True
     market_manager.latest_snapshot["error"] = "Fyers API ready. Authorize with Fyers OAuth."
     await market_manager._broadcast(market_manager.latest_snapshot)
-    url = fyers_service.generate_auth_url(state=str(current_user.id))
+    url = oauth_url(market_manager)
+    if not url:
+        raise HTTPException(502, "FYERS could not generate a login URL")
     return {"configured": True, "url": url}
 
 
 @router.get("/snapshot")
-async def get_snapshot(current_user: User = Depends(get_current_user)):
+async def get_snapshot(current_user: User = Depends(get_current_user), market_manager=Depends(active_market)):
     snap = dict(market_manager.latest_snapshot)
     snap["stale"] = market_manager.is_stale()
     return snap
@@ -854,7 +887,7 @@ async def get_candles(
     symbol: str = Query(default=NIFTY_SPOT_SYMBOL),
     resolution: str = Query(default="1"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
     if market_manager.history:
         return {"candles": market_manager.history.candles(symbol, resolution), "connected": True,
@@ -862,11 +895,11 @@ async def get_candles(
     if market_manager.mode == "replay":
         candles = market_manager.replay_feed.candles(symbol, resolution, market_manager.latest_ticks.get(symbol))
         return {"symbol": symbol, "resolution": resolution, "candles": candles, "connected": True}
-    token = await fyers_service.get_active_access_token(db, current_user.id) or market_manager.access_token
+    token = market_manager.access_token
     if not token:
         return {"symbol": symbol, "resolution": resolution, "candles": [], "connected": False}
     candles = await asyncio.to_thread(
-        fyers_service.fetch_history_sync, token, symbol, resolution, 3
+        market_manager.broker.fetch_history_sync, token, symbol, resolution, 3
     )
     return {"symbol": symbol, "resolution": resolution, "candles": candles, "connected": True}
 
@@ -874,7 +907,7 @@ async def get_candles(
 @router.post("/expiry")
 async def change_expiry(
     body: ExpiryRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
     active = await market_manager.set_expiry(body.expiry)
     return {"expiry": active}
@@ -883,18 +916,40 @@ async def change_expiry(
 @router.get("/fyers/status")
 async def fyers_status(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
 ):
-    return await fyers_service.get_token_status(db, current_user.id)
+    status = await market_manager.broker.get_token_status(db, current_user.id)
+    return dict(status, enabled=settings.ENABLE_FYERS)
+
+
+@router.delete("/fyers/config")
+async def disconnect_fyers(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+                           market_manager=Depends(active_market)):
+    async with market_manager.feed_changes:
+        if market_manager.mode != "fyers":
+            raise HTTPException(409, "Stop replay before disconnecting FYERS")
+        await market_manager.require_flat()
+        market_manager.oauth_state = None
+        market_manager.access_token = None
+        market_manager._close_fyers_socket()
+        market_manager.broker = FyersClientService()
+        market_manager.latest_ticks.clear()
+        market_manager.last_tick_ts = 0
+        for model in (FyersAppConfig, FyersToken):
+            await db.execute(delete(model).where(model.user_id == current_user.id))
+        await db.commit()
+        market_manager.latest_snapshot = market_manager._disconnected_snapshot()
+        await market_manager._broadcast(market_manager.latest_snapshot)
+    return {"disconnected": True}
 
 
 @router.get("/fyers/login-url")
-async def fyers_login_url(current_user: User = Depends(get_current_user)):
-    url = fyers_service.generate_auth_url(state=str(current_user.id))
+async def fyers_login_url(current_user: User = Depends(get_current_user), market_manager=Depends(active_market)):
+    url = oauth_url(market_manager)
     if not url:
         raise HTTPException(
             status_code=400,
-            detail="FYERS_APP_ID / FYERS_SECRET_ID not configured in .env",
+            detail="Configure your own FYERS account in Settings",
         )
     return {"url": url}
 
@@ -904,22 +959,28 @@ async def fyers_callback(
     auth_code: Optional[str] = Query(default=None),
     code: Optional[str] = Query(default=None),
     state: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user), market_manager=Depends(active_market),
     db: AsyncSession = Depends(get_db),
 ):
     token_code = auth_code or code
     if not token_code or not state:
         return HTMLResponse("<h3>Fyers OAuth failed: missing auth_code or state.</h3>", status_code=400)
-    try:
-        user_id = int(state)
-    except ValueError:
-        return HTMLResponse("<h3>Invalid OAuth state.</h3>", status_code=400)
-
-    res = await fyers_service.exchange_auth_code(db, user_id, token_code)
+    expected = market_manager.oauth_state
+    if not expected or expected[1] < time.monotonic() or not secrets.compare_digest(expected[0], state.encode()):
+        raise HTTPException(400, "Invalid or expired sign-in request")
+    market_manager.oauth_state = None
+    user_id = current_user.id
+    async with market_manager.feed_changes:
+        if not market_manager.broker.is_configured():
+            raise HTTPException(409, "Connect FYERS first")
+        res = await market_manager.broker.exchange_auth_code(db, user_id, token_code)
+        if res.get("ok"):
+            await market_manager.activate_fyers(res["access_token"])
     if not res.get("ok"):
-        return HTMLResponse(f"<h3>Fyers Token Exchange Failed: {escape(str(res.get('error')))}</h3>", status_code=400)
+        return HTMLResponse("<h3>FYERS authorization failed. Please retry.</h3>", status_code=400)
 
-    await market_manager.activate_fyers(res["access_token"])
     return HTMLResponse(
-        "<script>window.opener && window.opener.postMessage({type:'fyers_connected'}, '*'); window.close();</script>"
-        "<h3>Fyers Connected! Live NIFTY feed activated. You can close this window.</h3>"
+        "<script>if(window.opener){window.opener.postMessage({type:'fyers_connected'},location.origin);"
+        "window.close();}else{location.replace('/');}</script>"
+        "<h3>FYERS connected. <a href='/'>Return to PaperTrade</a></h3>"
     )

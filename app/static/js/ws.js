@@ -1,3 +1,4 @@
+import {apiFetch} from "./api.js";
 export class MarketWebSocket {
   constructor(onSnapshot, onStatusChange) {
     this.onSnapshot = onSnapshot;
@@ -10,12 +11,22 @@ export class MarketWebSocket {
     this._throttleMs = 105;
   }
 
-  connect() {
+  async connect() {
+    let session;
+    try {
+      session = await apiFetch("/api/auth/socket", {method:"POST"});
+    } catch {
+      setTimeout(() => this.connect(), 5000);
+      return;
+    }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${proto}//${window.location.host}/ws/market`;
+    const url = (session.origin || proto+"//"+location.host)+"/ws/market";
     this.ws = new WebSocket(url);
 
+    let heartbeat;
     this.ws.onopen = () => {
+      this.ws.send(session.ticket);
+      heartbeat = setInterval(() => { if (this.ws.readyState === 1) this.ws.send("ping"); }, 20000);
       this.reconnectAttempts = 0;
       this.onStatusChange?.(true);
     };
@@ -38,6 +49,7 @@ export class MarketWebSocket {
     };
 
     this.ws.onclose = (evt) => {
+      clearInterval(heartbeat);
       this._latestSnapshot = null;
       this.onStatusChange?.(false);
       if (evt.code === 1008) {

@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
-import secrets
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
@@ -34,13 +34,14 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, username: str) -> str:
+def create_access_token(user_id: int, username: str, session_id: str) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
     payload = {
         "sub": str(user_id),
         "username": username,
+        "sid": session_id,
         "exp": expire,
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
@@ -65,40 +66,6 @@ def extract_token_from_request(
     return None
 
 
-async def get_or_create_default_user(db: AsyncSession) -> User:
-    from app.db.models import RiskSettings
-
-    result = await db.execute(select(User).where(User.replay_owner_id.is_(None)).order_by(User.id.asc()))
-    user = result.scalars().first()
-    if user:
-        return user
-
-    user = User(
-        username="local_trader",
-        email="trader@local.papertrade",
-        password_hash=hash_password(secrets.token_urlsafe(32)),
-        virtual_capital=settings.DEFAULT_VIRTUAL_CAPITAL,
-        available_margin=settings.DEFAULT_VIRTUAL_CAPITAL,
-        blocked_margin=0.0,
-        realized_pnl=0.0,
-        total_charges=0.0,
-    )
-    db.add(user)
-    await db.flush()
-    db.add(
-        RiskSettings(
-            user_id=user.id,
-            daily_max_loss=settings.DEFAULT_DAILY_MAX_LOSS,
-            auto_exit_on_max_loss=True,
-            kill_switch_triggered=False,
-            max_open_lots=50,
-        )
-    )
-    await db.commit()
-    await db.refresh(user)
-    return user
-
-
 async def get_current_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
@@ -112,10 +79,10 @@ async def get_current_user(
                 user_id = int(payload["sub"])
                 result = await db.execute(select(User).where(User.id == user_id))
                 user = result.scalar_one_or_none()
-                if user and user.is_active:
+                if user and user.is_active and user.session_id and user.session_id == payload.get("sid"):
+                    if request.headers.get("X-Paper-Account", str(user.id)) != str(user.id):
+                        raise HTTPException(401, "Account changed. Sign in again.")
                     return user
             except (ValueError, TypeError):
                 pass
-    if token or "authorization" in request.headers or settings.APP_ENV == "production":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Please sign in again")
-    return await get_or_create_default_user(db)
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Please sign in again")

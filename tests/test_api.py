@@ -3,7 +3,7 @@ import uuid
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.market.ws_manager import market_manager
+from app.market.sessions import markets
 
 
 def test_full_auth_market_and_trading_flow(monkeypatch):
@@ -41,6 +41,7 @@ def test_full_auth_market_and_trading_flow(monkeypatch):
         from app.market.symbol_master import Contract, symbol_master
         monkeypatch.setitem(symbol_master.contracts, sym, Contract(
             sym, "Nifty call", "NIFTY", "NSE_FO", "CE", 75, .05, "2026-12-17", 24350))
+        market_manager = markets[me.json()["id"]]
         market_manager.latest_snapshot["connected"] = True
         market_manager.latest_ticks[sym] = {"symbol": sym, "ltp": 145.5, "received_at": time.time()}
 

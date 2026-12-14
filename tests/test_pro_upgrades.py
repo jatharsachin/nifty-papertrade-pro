@@ -119,11 +119,12 @@ async def test_profit_lock_and_replay_feed():
     assert len(snap["chain"]) == 21
 
 
-def test_masters_and_protected_reset():
+def test_masters_and_protected_reset(signin):
     from fastapi.testclient import TestClient
     from app.main import app
 
     with TestClient(app) as client:
+        signin(client)
         # Direct reset without RESET confirmation or PIN must be blocked
         bad_reset = client.post("/api/trading/reset-account", json={"confirm_text": ""})
         assert bad_reset.status_code in (400, 403)

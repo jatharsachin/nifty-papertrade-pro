@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models import PriceAlert, TradeHistory, User
 from app.market.symbol_master import IST
-from app.market.ws_manager import market_manager
-from app.trading.books import monitor, trading_account
+from app.market.sessions import active_market
+from app.trading.books import trading_account
 
 router = APIRouter()
 
@@ -58,7 +58,7 @@ def performance(trades, capital):
 
 
 @router.get("/analytics")
-async def analytics(db: AsyncSession = Depends(get_db), user: User = Depends(trading_account)):
+async def analytics(db: AsyncSession = Depends(get_db), user: User = Depends(trading_account), market_manager=Depends(active_market)):
     trades = await db.scalars(select(TradeHistory).where(TradeHistory.user_id == user.id)
                               .order_by(TradeHistory.exit_time, TradeHistory.id))
     return performance(trades.all(), user.virtual_capital)
@@ -71,14 +71,14 @@ class AlertRequest(BaseModel):
 
 
 @router.get("/alerts")
-async def alerts(db: AsyncSession = Depends(get_db), user: User = Depends(trading_account)):
+async def alerts(db: AsyncSession = Depends(get_db), user: User = Depends(trading_account), market_manager=Depends(active_market)):
     rows = await db.scalars(select(PriceAlert).where(PriceAlert.user_id == user.id).order_by(PriceAlert.id.desc()))
     return [dict(id=r.id, symbol=r.symbol, direction=r.direction, threshold=r.threshold,
                  fired_price=r.fired_price, fired_at=ist(r.fired_at) if r.fired_at else None) for r in rows]
 
 
 @router.post("/alerts")
-async def add_alert(body: AlertRequest, db: AsyncSession = Depends(get_db), user: User = Depends(trading_account)):
+async def add_alert(body: AlertRequest, db: AsyncSession = Depends(get_db), user: User = Depends(trading_account), market_manager=Depends(active_market)):
     snap = market_manager.latest_snapshot
     symbols = {r[k]["symbol"] for r in snap.get("chain", []) for k in ("CE", "PE")}
     symbols.add((snap.get("spot") or {}).get("symbol"))
@@ -86,17 +86,17 @@ async def add_alert(body: AlertRequest, db: AsyncSession = Depends(get_db), user
     if body.symbol not in symbols:
         raise HTTPException(400, "Choose an instrument from the current market")
     alert = PriceAlert(user_id=user.id, **body.model_dump())
-    async with monitor.lock:
+    async with market_manager.monitor.lock:
         db.add(alert)
         await db.commit()
-        monitor.watched.add(alert.symbol)
+        market_manager.monitor.watched.add(alert.symbol)
     if market_manager.mode == "fyers":
         await market_manager.subscribe({alert.symbol})
     return {"id": alert.id}
 
 
 @router.delete("/alerts/{alert_id}")
-async def remove_alert(alert_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(trading_account)):
+async def remove_alert(alert_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(trading_account), market_manager=Depends(active_market)):
     alert = await db.scalar(select(PriceAlert).where(PriceAlert.id == alert_id, PriceAlert.user_id == user.id))
     if not alert:
         raise HTTPException(404, "Alert no longer exists")

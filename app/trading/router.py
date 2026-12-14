@@ -16,8 +16,7 @@ from app.config import get_settings
 from app.db.database import get_db
 from app.db.models import MasterSettings, Order, Position, RiskSettings, TradeHistory, User
 from app.market.greeks import format_nifty_option_symbol, is_valid_price, round_currency
-from app.market.ws_manager import market_manager
-from app.trading.order_engine import order_engine
+from app.market.sessions import active_market
 from app.trading.risk_manager import day_realized, exit_all_positions_for_user
 
 settings = get_settings()
@@ -91,7 +90,7 @@ class OcoOrderRequest(BaseModel):
     symbol: Optional[str] = None
 
 
-def _symbol(leg):
+def _symbol(leg, market_manager):
     if leg.option_type != "EQ" and leg.lots > 200:
         raise HTTPException(400, "Maximum 200 lots per order")
     if not leg.symbol and leg.option_type in ("EQ", "FUT"):
@@ -171,9 +170,9 @@ def _serialize_position(p: Position, live_ltp: Optional[float]) -> dict:
 async def place_order(
     body: PlaceOrderRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    sym = _symbol(body)
+    sym = _symbol(body, market_manager)
     tick = market_manager.latest_ticks.get(sym) or {}
     ltp = market_manager.entry_price(sym)
     if not is_valid_price(ltp):
@@ -182,7 +181,7 @@ async def place_order(
             detail=f"Live market price unavailable for {sym}. Ensure feed is active.",
         )
     try:
-        order = await order_engine.place_order(
+        order = await market_manager.engine.place_order(
             db,
             current_user,
             strike=body.strike,
@@ -210,9 +209,9 @@ async def place_order(
 @router.post("/orders/cancel-all")
 async def cancel_all_open_orders(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    lock = order_engine.get_user_lock(current_user.id)
+    lock = market_manager.engine.get_user_lock(current_user.id)
     async with lock:
         res = await db.execute(
             select(Order).where(Order.user_id == current_user.id, Order.status == "OPEN")
@@ -232,11 +231,11 @@ async def cancel_all_open_orders(
 async def place_oco_orders(
     body: OcoOrderRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     import uuid
 
-    sym = _symbol(body)
+    sym = _symbol(body, market_manager)
     ltp = market_manager.entry_price(sym)
     if not is_valid_price(ltp):
         raise HTTPException(status_code=400, detail=f"Live market price unavailable for {sym}")
@@ -245,7 +244,7 @@ async def place_oco_orders(
     leg = dict(strike=body.strike, option_type=body.option_type, expiry=body.expiry,
                side=body.side, lots=body.lots, ltp=ltp, symbol=sym, oco_group_id=group_id)
     try:
-        sl_order, tgt_order = await order_engine.place_group(db, current_user, [
+        sl_order, tgt_order = await market_manager.engine.place_group(db, current_user, [
             dict(leg, order_type="SL", trigger_price=body.sl_trigger_price),
             dict(leg, order_type="LIMIT", price=body.target_limit_price),
         ], expected="OPEN")
@@ -258,7 +257,7 @@ async def place_oco_orders(
 async def preview_basket(
     body: BasketOrderRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     from app.trading.margin_engine import calculate_charges, calculate_required_margin
 
@@ -266,7 +265,7 @@ async def preview_basket(
     longs = list(await db.scalars(select(Position).where(
         Position.user_id == current_user.id, Position.is_open.is_(True), Position.side == "BUY")))
     for leg in body.legs:
-        leg.symbol = _symbol(leg)
+        leg.symbol = _symbol(leg, market_manager)
         if leg.side == "BUY":
             longs.append(leg)
     hedge_applied = False
@@ -274,7 +273,7 @@ async def preview_basket(
     total_charges = 0.0
     legs_out = []
     for leg in body.legs:
-        sym = _symbol(leg)
+        sym = _symbol(leg, market_manager)
         ltp = market_manager.entry_price(sym)
         if not is_valid_price(ltp):
             raise HTTPException(status_code=400, detail=f"Price unavailable for {sym}")
@@ -306,13 +305,13 @@ async def preview_basket(
 async def execute_basket(
     body: BasketOrderRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     # Execute BUY legs first so SELL legs receive hedge margin benefit automatically
     ordered_legs = sorted(body.legs, key=lambda l: 0 if l.side.upper() == "BUY" else 1)
     legs = []
     for leg in ordered_legs:
-        sym = _symbol(leg)
+        sym = _symbol(leg, market_manager)
         tick = market_manager.latest_ticks.get(sym) or {}
         ltp = market_manager.entry_price(sym)
         if not is_valid_price(ltp):
@@ -320,7 +319,7 @@ async def execute_basket(
         legs.append(dict(leg.model_dump(), symbol=sym, order_type="MARKET", ltp=ltp,
                          bid=tick.get("bid"), ask=tick.get("ask")))
     try:
-        orders = await order_engine.place_group(db, current_user, legs, expected="FILLED")
+        orders = await market_manager.engine.place_group(db, current_user, legs, expected="FILLED")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"executed_count": len(orders), "orders": [_serialize_order(o) for o in orders]}
@@ -330,9 +329,9 @@ async def execute_basket(
 async def cancel_order(
     order_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    lock = order_engine.get_user_lock(current_user.id)
+    lock = market_manager.engine.get_user_lock(current_user.id)
     async with lock:
         res = await db.execute(
             select(Order).where(Order.id == order_id, Order.user_id == current_user.id)
@@ -353,7 +352,7 @@ async def list_orders(
     status: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     stmt = select(Order).where(Order.user_id == current_user.id)
     if status:
@@ -370,7 +369,7 @@ async def list_orders(
 async def list_positions(
     include_closed: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     stmt = select(Position).where(Position.user_id == current_user.id)
     if not include_closed:
@@ -389,9 +388,9 @@ async def modify_position_sl_target(
     position_id: int,
     body: ModifySLTargetRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    lock = order_engine.get_user_lock(current_user.id)
+    lock = market_manager.engine.get_user_lock(current_user.id)
     async with lock:
         res = await db.execute(
             select(Position).where(
@@ -423,9 +422,9 @@ async def exit_position(
     position_id: int,
     body: PartialExitRequest = PartialExitRequest(),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    async with order_engine.get_user_lock(current_user.id):
+    async with market_manager.engine.get_user_lock(current_user.id):
         await db.refresh(current_user)
         res = await db.execute(
             select(Position).where(
@@ -444,7 +443,7 @@ async def exit_position(
 
         ltp = market_manager.get_ltp(pos.symbol) or pos.last_price
         exit_side = "SELL" if pos.side == "BUY" else "BUY"
-        order = await order_engine.place_locked(
+        order = await market_manager.engine.place_locked(
             db,
             current_user,
             strike=pos.strike,
@@ -466,9 +465,9 @@ async def exit_position(
 @router.post("/exit-all")
 async def exit_all(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
-    lock = order_engine.get_user_lock(current_user.id)
+    lock = market_manager.engine.get_user_lock(current_user.id)
     async with lock:
         await db.refresh(current_user)
         price_lookup = {
@@ -483,7 +482,7 @@ async def exit_all(
 @router.get("/portfolio")
 async def get_portfolio(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     pos_res = await db.execute(
         select(Position).where(Position.user_id == current_user.id, Position.is_open.is_(True))
@@ -544,7 +543,7 @@ async def get_portfolio(
 async def update_risk(
     body: RiskUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     res = await db.execute(
         select(RiskSettings).where(RiskSettings.user_id == current_user.id)
@@ -603,7 +602,7 @@ class MasterSettingsUpdateRequest(BaseModel):
 @router.get("/masters")
 async def get_masters(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
     m = res.scalar_one_or_none()
@@ -622,7 +621,7 @@ async def get_masters(
 async def update_masters(
     body: MasterSettingsUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
     m = res.scalar_one_or_none()
@@ -659,7 +658,7 @@ async def update_masters(
 async def reset_account(
     body: ResetAccountRequest = ResetAccountRequest(),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     m_res = await db.execute(select(MasterSettings).where(MasterSettings.user_id == current_user.id))
     m = m_res.scalar_one_or_none()
@@ -670,7 +669,7 @@ async def reset_account(
         raise HTTPException(status_code=400, detail="Direct reset blocked. Type RESET to confirm account reset.")
 
     target_cap = m.custom_virtual_capital if m else current_user.virtual_capital
-    lock = order_engine.get_user_lock(current_user.id)
+    lock = market_manager.engine.get_user_lock(current_user.id)
     async with lock:
         await db.refresh(current_user)
         price_lookup = {
@@ -700,7 +699,7 @@ async def reset_account(
 async def get_journal(
     limit: int = Query(default=200, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     res = await db.execute(
         select(TradeHistory)
@@ -753,7 +752,7 @@ async def get_journal(
 @router.get("/journal/csv")
 async def export_journal_csv(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     res = await db.execute(
         select(TradeHistory)
@@ -813,7 +812,7 @@ async def export_journal_csv(
 @router.get("/storage-info")
 async def get_storage_info(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(trading_account),
+    current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     from pathlib import Path
     from sqlalchemy import func
@@ -828,7 +827,7 @@ async def get_storage_info(
     db_file = Path(url.database).resolve() if url.get_backend_name() == "sqlite" and url.database else None
     size_kb = round(db_file.stat().st_size / 1024.0, 1) if db_file and db_file.is_file() else 0.0
     return {
-        "db_path": str(db_file) if db_file else url.database,
+        "db_path": "Private database" if settings.APP_ENV == "production" else (str(db_file) if db_file else url.database),
         "size_kb": size_kb,
         "orders_count": orders_cnt,
         "open_positions_count": pos_cnt,

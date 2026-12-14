@@ -1,4 +1,6 @@
-const PREFS_KEY = "papertrade_ui_prefs_v1";
+let PREFS_KEY = "papertrade_ui_prefs_v1";
+let accountId;
+export function scopePreferences(id) { accountId = String(id); PREFS_KEY += "_" + id; }
 
 export function loadPrefs() {
   try {
@@ -27,6 +29,7 @@ export async function apiFetch(url, options = {}) {
   };
   const feed = document.body?.dataset.mode;
   if (feed && url.startsWith("/api/trading/")) opts.headers["X-Paper-Feed"] = feed;
+  if (accountId && url.startsWith("/api/")) opts.headers["X-Paper-Account"] = accountId;
   const res = await fetch(url, opts);
   if (res.status === 401) {
     window.location.href = "/login";

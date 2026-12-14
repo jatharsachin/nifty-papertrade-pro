@@ -1,0 +1,11 @@
+.env
+.env.local
+.venv
+.git
+data
+*.log
+.pytest_cache
+node_modules
+dist
+**/__pycache__
+AGENTS.override.md

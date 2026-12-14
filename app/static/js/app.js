@@ -1,5 +1,5 @@
 import {bindWorkspace, updateWorkspace} from "./workspace.js";
-import { apiFetch, escapeHTML, fmtPrice, fmtINR, loadPrefs, savePref, showToast, syncOptions } from "./api.js";
+import { scopePreferences, apiFetch, escapeHTML, fmtPrice, fmtINR, loadPrefs, savePref, showToast, syncOptions } from "./api.js";
 import { audioAlerts } from "./audio.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
@@ -45,14 +45,9 @@ class TerminalApp {
     );
   }
 
-  async init() {
-    try {
-      await apiFetch("/api/auth/me");
-    } catch (err) {
-      showToast(`Could not load your account · ${err.message}`, "error");
-      return;
-    }
-
+  async init(account) {
+    document.getElementById("account-name").textContent = account.username + " · " + (account.plan === "pro" ? "Pro" : "Standard");
+    audioAlerts.enabled = loadPrefs().audioEnabled !== false;
     this.activeTab = "terminal";
     this._bindDialogs();
     this._bindTabs();
@@ -73,6 +68,7 @@ class TerminalApp {
 
     window.addEventListener("message", async (evt) => {
       if (evt.origin === location.origin && evt.data?.type === "fyers_connected") {
+        document.getElementById("modal-fyers")?.classList.add("hidden");
         showToast("Fyers API Connected! Waiting for live quotes…", "success");
         const snap = await apiFetch("/api/market/snapshot");
         this.onMarketSnapshot(snap);
@@ -214,6 +210,17 @@ class TerminalApp {
   }
 
   async refreshStorage() {
+    const remove = document.getElementById("remove-fyers");
+    const broker = await apiFetch("/api/market/fyers/status");
+    remove.classList.toggle("hidden", !broker.configured);
+    remove.onclick = async () => {
+      if (!confirm("Remove your saved FYERS connection from PaperTrade?")) return;
+      try {
+        await apiFetch("/api/market/fyers/config",{method:"DELETE"});
+        remove.classList.add("hidden");
+        showToast("FYERS disconnected");
+      } catch (err) {showToast(err.message,"error");}
+    };
     try {
       const [s, m] = await Promise.all([
         apiFetch("/api/trading/storage-info"),
@@ -240,22 +247,91 @@ class TerminalApp {
   }
 
   async _connectFyers() {
+    const modal = document.getElementById("modal-fyers");
+    const badge = document.getElementById("fyers-modal-badge");
+    const detail = document.getElementById("fyers-modal-detail");
+    const dailyBox = document.getElementById("fyers-daily-connect-box");
+    const dailyBtn = document.getElementById("btn-fyers-daily-connect");
+    const credsSection = document.getElementById("fyers-credentials-section");
+    const redirectInput = document.getElementById("fyers-redirect-uri");
+
+    modal?.classList.remove("hidden");
+    badge.textContent = "Checking…";
+    badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300";
+    detail.textContent = "Checking Fyers API status…";
+
     try {
       const status = await apiFetch("/api/market/fyers/status");
-      if (status.connected && this.lastSnap?.connected) {
-        showToast("Fyers API v3 is connected for today", "success");
-        return;
-      }
-      if (status.configured) {
-        const data = await apiFetch("/api/market/fyers/login-url");
-        window.open(data.url, "_blank", "width=520,height=680");
-        return;
-      }
-      // Not configured yet: open GUI setup modal
-      document.getElementById("fyers-redirect-uri").value =
+      redirectInput.value =
         status.redirect_uri || `${window.location.origin}/api/market/fyers/callback`;
-      document.getElementById("modal-fyers").classList.remove("hidden");
+
+      if (!status.enabled) {
+        badge.textContent = "Disabled on Server";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950/70 text-amber-300 border border-amber-700/50";
+        detail.textContent = "Set ENABLE_FYERS=true and a valid BROKER_KEY in .env, then restart the server to enable Fyers API.";
+        dailyBox.classList.add("hidden");
+        credsSection.classList.add("hidden");
+        return;
+      }
+
+      if (status.configured) {
+        dailyBox.classList.remove("hidden");
+        credsSection.classList.add("hidden");
+        const expText = status.expires_at
+          ? new Date(status.expires_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })
+          : "";
+
+        if (status.connected) {
+          badge.textContent = "Connected Today";
+          badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50";
+          detail.textContent = `App ID ${status.app_id_masked || "saved"} is active.${expText ? ` Valid until ${expText}.` : ""}`;
+          dailyBtn.textContent = "Re-authorize Fyers";
+        } else if (status.expired) {
+          badge.textContent = "Token Expired";
+          badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950/70 text-amber-300 border border-amber-700/50";
+          detail.textContent = `App ID ${status.app_id_masked || "saved"} needs today's Fyers login to resume live market data.`;
+          dailyBtn.textContent = "Reconnect Fyers Today";
+        } else {
+          badge.textContent = "Ready to Connect";
+          badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-950/70 text-blue-300 border border-blue-700/50";
+          detail.textContent = `App ID ${status.app_id_masked || "saved"} is configured. Click below to sign in to Fyers for today.`;
+          dailyBtn.textContent = "Connect Fyers for Today";
+        }
+      } else {
+        badge.textContent = "Not Configured";
+        badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300";
+        detail.textContent = "Save your Fyers App ID and Secret ID once, then connect daily with one click.";
+        dailyBox.classList.add("hidden");
+        credsSection.classList.remove("hidden");
+      }
     } catch (err) {
+      badge.textContent = "Error";
+      badge.className = "px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-950/70 text-red-300";
+      detail.textContent = err.message || "Unable to load Fyers status.";
+    }
+  }
+
+  async _launchFyersOAuth(credentials = null) {
+    // Reserve the popup during the click, before awaiting network requests.
+    const popup = window.open("about:blank", "_blank", "width=520,height=680");
+    try {
+      if (this.lastSnap && this.lastSnap.mode !== "fyers") {
+        await apiFetch("/api/market/replay/stop", { method: "POST" });
+      }
+      const data = credentials
+        ? await apiFetch("/api/market/fyers/config", {method:"POST", body:JSON.stringify(credentials)})
+        : await apiFetch("/api/market/fyers/login-url");
+      if (!data.url) throw Error("FYERS login URL unavailable. Check the API setup.");
+      document.getElementById("fyers-secret-id").value = "";
+      if (!popup || popup.closed) {
+        window.location.assign(data.url);
+        return;
+      }
+      popup.location.replace(data.url);
+      await this._connectFyers();
+    } catch (err) {
+      popup?.close();
+      document.getElementById("fyers-modal-detail").textContent = err.message;
       showToast(err.message, "error");
     }
   }
@@ -268,7 +344,32 @@ class TerminalApp {
       document.getElementById("modal-order")?.classList.add("hidden");
     });
     document.getElementById("btn-fyers-pill")?.addEventListener("click", () => this._connectFyers());
+    document.getElementById("btn-fyers-api")?.addEventListener("click", () => this._connectFyers());
     document.getElementById("btn-connect-fyers-main")?.addEventListener("click", () => this._connectFyers());
+    document.getElementById("btn-fyers-daily-connect")?.addEventListener("click", () => this._launchFyersOAuth());
+    document.getElementById("btn-fyers-toggle-edit")?.addEventListener("click", () => {
+      document.getElementById("fyers-credentials-section")?.classList.toggle("hidden");
+    });
+    document.getElementById("btn-copy-fyers-redirect")?.addEventListener("click", async () => {
+      const val = document.getElementById("fyers-redirect-uri")?.value || "";
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        showToast("Redirect URI copied!", "success");
+      } catch {
+        showToast("Copy failed — select and copy manually", "error");
+      }
+    });
+    document.getElementById("btn-fyers-modal-disconnect")?.addEventListener("click", async () => {
+      if (!confirm("Remove your saved FYERS connection from PaperTrade?")) return;
+      try {
+        await apiFetch("/api/market/fyers/config", { method: "DELETE" });
+        showToast("FYERS disconnected", "info");
+        await this._connectFyers();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
 
     document.getElementById("close-fyers-modal")?.addEventListener("click", () => {
       document.getElementById("modal-fyers").classList.add("hidden");
@@ -276,24 +377,11 @@ class TerminalApp {
 
     document.getElementById("fyers-config-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      try {
-        const res = await apiFetch("/api/market/fyers/config", {
-          method: "POST",
-          body: JSON.stringify({
-            app_id: document.getElementById("fyers-app-id").value.trim(),
-            secret_id: document.getElementById("fyers-secret-id").value.trim(),
-            redirect_uri: document.getElementById("fyers-redirect-uri").value.trim(),
-          }),
-        });
-        document.getElementById("modal-fyers").classList.add("hidden");
-        document.getElementById("fyers-secret-id").value = "";
-        showToast("Fyers credentials saved! Opening Fyers login...", "success");
-        if (res.url) {
-          window.open(res.url, "_blank", "width=520,height=680");
-        }
-      } catch (err) {
-        showToast(err.message, "error");
-      }
+      await this._launchFyersOAuth({
+        app_id: document.getElementById("fyers-app-id").value.trim(),
+        secret_id: document.getElementById("fyers-secret-id").value.trim(),
+        redirect_uri: document.getElementById("fyers-redirect-uri").value.trim(),
+      });
     });
 
     document.getElementById("expiry-select")?.addEventListener("change", async (e) => {
@@ -355,10 +443,7 @@ class TerminalApp {
       }
     });
 
-    document.getElementById("btn-master-fyers")?.addEventListener("click", () => {
-      document.getElementById("fyers-redirect-uri").value ||= location.origin + "/api/market/fyers/callback";
-      document.getElementById("modal-fyers")?.classList.remove("hidden");
-    });
+    document.getElementById("btn-master-fyers").onclick = () => this._connectFyers();
 
     document.getElementById("masters-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -855,7 +940,6 @@ class TerminalApp {
     const el = (id) => document.getElementById(id);
     document.body.dataset.feed = !snap.connected ? "offline" : replay ? "replay" : "live";
     el("feed-badge").textContent = !snap.connected ? "Offline" : snap.stale ? "Paused" : snap.history ? "History" : replay ? "Simulated" : "Fyers live";
-    el("btn-fyers-pill").disabled = replay;
     el("btn-replay-toggle").querySelector("span").textContent = snap.history ? "Replay" : replay
       ? (snap.speed === 5 ? "Stop 5×" : "Replay 1×") : "Replay";
     el("fyers-connect-banner").classList.toggle("hidden", snap.connected);
@@ -928,7 +1012,13 @@ class TerminalApp {
   }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  const app = new TerminalApp();
-  app.init();
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    const account = await apiFetch("/api/auth/me");
+    scopePreferences(account.id);
+    if (!loadPrefs().layoutMode) savePref("layoutMode", account.plan === "pro" && innerWidth >= 710 ? "3x" : "1x");
+    await new TerminalApp().init(account);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
 });

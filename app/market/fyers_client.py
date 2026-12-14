@@ -1,3 +1,7 @@
+import asyncio
+from pathlib import Path
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import delete
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -10,6 +14,30 @@ from app.db.models import FyersAppConfig, FyersToken
 settings = get_settings()
 
 NIFTY_SPOT_SYMBOL = "NSE:NIFTY50-INDEX"
+_LOCAL_KEY_PATH = Path("data/.broker_key")
+
+
+def get_broker_key() -> str:
+    if settings.BROKER_KEY:
+        return settings.BROKER_KEY
+    if settings.APP_ENV == "production":
+        raise RuntimeError("Configure a persistent BROKER_KEY for FYERS")
+    if _LOCAL_KEY_PATH.exists():
+        key = _LOCAL_KEY_PATH.read_text(encoding="utf-8").strip()
+        if key:
+            return key
+    _LOCAL_KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    key = Fernet.generate_key().decode()
+    _LOCAL_KEY_PATH.write_text(key, encoding="utf-8")
+    return key
+
+
+def seal(value):
+    return "v1:" + Fernet(get_broker_key()).encrypt(value.encode()).decode()
+
+
+def unseal(value):
+    return Fernet(get_broker_key()).decrypt(value[3:].encode()).decode()
 
 
 class FyersClientService:
@@ -18,9 +46,8 @@ class FyersClientService:
     """
 
     def __init__(self) -> None:
-        self._runtime_app_id: str = settings.FYERS_APP_ID
-        self._runtime_secret_id: str = settings.FYERS_SECRET_ID
-        self._runtime_redirect_uri: str = settings.FYERS_REDIRECT_URI
+        self._runtime_app_id = self._runtime_secret_id = ""
+        self._runtime_redirect_uri = settings.PUBLIC_ORIGIN + "/api/market/fyers/callback"
 
     def is_configured(self) -> bool:
         return bool(self._runtime_app_id and self._runtime_secret_id)
@@ -28,18 +55,22 @@ class FyersClientService:
     def get_app_id(self) -> str:
         return self._runtime_app_id
 
-    async def load_credentials_for_user(self, db: AsyncSession, user_id: Optional[int] = None) -> tuple[str, str, str]:
-        stmt = select(FyersAppConfig)
-        if user_id is not None:
-            stmt = stmt.where(FyersAppConfig.user_id == user_id)
-        res = await db.execute(stmt)
-        cfg = res.scalars().first()
-        if cfg and cfg.app_id and cfg.secret_id:
-            self._runtime_app_id = cfg.app_id
-            self._runtime_secret_id = cfg.secret_id
-            self._runtime_redirect_uri = cfg.redirect_uri
-            return cfg.app_id, cfg.secret_id, cfg.redirect_uri
-        return settings.FYERS_APP_ID, settings.FYERS_SECRET_ID, settings.FYERS_REDIRECT_URI
+    async def load_credentials_for_user(self, db: AsyncSession, user_id: int):
+        cfg = await db.scalar(select(FyersAppConfig).where(FyersAppConfig.user_id == user_id))
+        if settings.ENABLE_FYERS and cfg and cfg.secret_id and cfg.redirect_uri == self._runtime_redirect_uri:
+            if not cfg.secret_id.startswith("v1:"):
+                # Upgrade only the signed-in owner's legacy app key. Require fresh OAuth.
+                cfg.secret_id = seal(cfg.secret_id)
+                await db.execute(delete(FyersToken).where(FyersToken.user_id == user_id))
+                await db.commit()
+            try:
+                self._runtime_secret_id = unseal(cfg.secret_id)
+                self._runtime_app_id = cfg.app_id
+            except InvalidToken:
+                self._runtime_app_id = self._runtime_secret_id = ""
+        else:
+            self._runtime_app_id = self._runtime_secret_id = ""
+        return self._runtime_app_id, self._runtime_secret_id, self._runtime_redirect_uri
 
     async def save_app_config(
         self, db: AsyncSession, user_id: int, app_id: str, secret_id: str, redirect_uri: str
@@ -48,16 +79,17 @@ class FyersClientService:
         cfg = res.scalar_one_or_none()
         if cfg:
             cfg.app_id = app_id.strip()
-            cfg.secret_id = secret_id.strip()
+            cfg.secret_id = seal(secret_id.strip())
             cfg.redirect_uri = redirect_uri.strip()
         else:
             cfg = FyersAppConfig(
                 user_id=user_id,
                 app_id=app_id.strip(),
-                secret_id=secret_id.strip(),
+                secret_id=seal(secret_id.strip()),
                 redirect_uri=redirect_uri.strip(),
             )
             db.add(cfg)
+        await db.execute(delete(FyersToken).where(FyersToken.user_id == user_id))
         await db.commit()
         self._runtime_app_id = app_id.strip()
         self._runtime_secret_id = secret_id.strip()
@@ -108,12 +140,12 @@ class FyersClientService:
                 grant_type="authorization_code",
             )
             session.set_token(auth_code)
-            resp = session.generate_token()
+            resp = await asyncio.to_thread(session.generate_token)
             if resp.get("s") != "ok" or not resp.get("access_token"):
                 return {"ok": False, "error": resp.get("message", "Token exchange failed")}
 
             access_token = resp["access_token"]
-            refresh_token = resp.get("refresh_token")
+            refresh_token = None
             expires_at = datetime.now(timezone.utc) + timedelta(hours=18)
 
             existing = await db.execute(
@@ -121,13 +153,13 @@ class FyersClientService:
             )
             row = existing.scalar_one_or_none()
             if row:
-                row.access_token = access_token
+                row.access_token = seal(access_token)
                 row.refresh_token = refresh_token
                 row.expires_at = expires_at
             else:
                 row = FyersToken(
                     user_id=user_id,
-                    access_token=access_token,
+                    access_token=seal(access_token),
                     refresh_token=refresh_token,
                     expires_at=expires_at,
                 )
@@ -146,7 +178,7 @@ class FyersClientService:
             select(FyersToken).where(FyersToken.user_id == user_id)
         )
         row = result.scalar_one_or_none()
-        if not row:
+        if not row or not configured or not row.access_token.startswith("v1:"):
             return {
                 "configured": configured,
                 "app_id_masked": masked_id,
@@ -175,7 +207,7 @@ class FyersClientService:
             select(FyersToken).where(FyersToken.user_id == user_id)
         )
         row = result.scalar_one_or_none()
-        if not row:
+        if not row or not self.is_configured() or not row.access_token.startswith("v1:"):
             return None
         now = datetime.now(timezone.utc)
         expires_at = row.expires_at
@@ -183,19 +215,10 @@ class FyersClientService:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
         if expires_at and now >= expires_at:
             return None
-        return row.access_token
-
-    async def get_any_active_token(self, db: AsyncSession) -> Optional[str]:
-        await self.load_credentials_for_user(db)
-        result = await db.execute(select(FyersToken))
-        now = datetime.now(timezone.utc)
-        for row in result.scalars().all():
-            expires_at = row.expires_at
-            if expires_at and expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-            if not expires_at or now < expires_at:
-                return row.access_token
-        return None
+        try:
+            return unseal(row.access_token)
+        except InvalidToken:
+            return None
 
     def fetch_option_chain_sync(
         self,
@@ -242,6 +265,3 @@ class FyersClientService:
             for c in candles
             if len(c) >= 5
         ]
-
-
-fyers_service = FyersClientService()

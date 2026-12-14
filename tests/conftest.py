@@ -16,8 +16,19 @@ os.environ["FYERS_APP_ID"] = os.environ["FYERS_SECRET_ID"] = ""
 @pytest.fixture(autouse=True)
 def offline_feed(monkeypatch):
     from app.market.symbol_master import symbol_master
-    from app.market.ws_manager import market_manager
 
     monkeypatch.setattr(symbol_master, "ensure_loaded", AsyncMock())
-    monkeypatch.setattr(market_manager, "latest_ticks", {})
-    monkeypatch.setattr(market_manager, "latest_snapshot", market_manager._disconnected_snapshot())
+
+@pytest.fixture
+def signin():
+    import uuid
+    from app.market.sessions import markets
+
+    def register(client, plan="standard"):
+        name = "user_" + uuid.uuid4().hex[:10]
+        result = client.post("/api/auth/register", json=dict(
+            username=name, email=name + "@example.com", password="Example!2026", plan=plan))
+        assert result.status_code == 201, result.text
+        assert client.get("/api/market/snapshot").status_code == 200
+        return markets[result.json()["user"]["id"]]
+    return register

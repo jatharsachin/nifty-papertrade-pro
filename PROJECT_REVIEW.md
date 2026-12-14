@@ -2,6 +2,8 @@
 
 १२ डिसेंबर २०२६
 
+> हा आधीच्या स्थानिक आवृत्तीचा आढावा आहे. वेब आवृत्तीत प्रत्येक वापरकर्त्यासाठी लॉगिन, फीड आणि खाते स्वतंत्र आहेत. नवीन सेटअपसाठी [README](README.md) पहा.
+
 ## वापर आणि रचना
 
 [Windows launcher](NIFTY_PaperTrade_Pro.vbs) लोकल FastAPI सर्व्हर सुरू करतो. [मुख्य अॅप](app/main.py) डेटाबेस तयार करतं आणि मार्केटचे भाव [ऑर्डर इंजिनला](app/trading/order_engine.py) पाठवतं. [Market manager](app/market/ws_manager.py) Fyers च्या option chain आणि WebSocket मधून भाव घेतो. ब्राउझरला तेच भाव WebSocket वर मिळतात. पेपर ऑर्डर्स, पोझिशन्स, सेटिंग्ज आणि जर्नल SQLAlchemy मार्फत SQLite मध्ये साठतात. ऑर्डरची अंमलबजावणी या अॅपमध्येच होते.

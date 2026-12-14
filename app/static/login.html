@@ -1,125 +1,91 @@
-<!DOCTYPE html>
-<html lang="en" class="dark">
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login — NIFTY PaperTrade Pro</title>
-  <link rel="stylesheet" href="/static/vendor/utilities.css" />
-  <link rel="stylesheet" href="/static/css/styles.css" />
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · PaperTrade</title>
+<link rel="icon" href="/static/img/mark.svg">
+<style>
+*{box-sizing:border-box}
+body{min-height:100svh;margin:0;display:grid;place-items:center;padding:28px 16px;background:radial-gradient(ellipse at 65% 30%,#201f40,transparent 60%),#0b0e16;color:#f5f6ff;font:14px/1.5 'Segoe UI',system-ui,sans-serif;color-scheme:dark}
+main{width:min(940px,100%);display:grid;grid-template-columns:1fr 1.08fr;border:1px solid #303348;border-radius:24px;background:#141722;overflow:hidden;box-shadow:0 22px 75px #0004}
+aside,section{padding:clamp(24px,4vw,52px)}
+aside{background:linear-gradient(#131630 10%,#17193499 68%,#121528f5),url(/static/img/candles.svg) center bottom/160% 44% no-repeat,#141933;display:flex;flex-direction:column;align-items:flex-start;gap:30px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:21px;letter-spacing:-.6px}
+h1{font-size:clamp(34px,4.2vw,54px);letter-spacing:-2px;line-height:1.1;margin:38px 0 0}em{color:#afa1ff;font-style:normal}
+h2{font-size:26px;letter-spacing:-.9px;margin:25px 0 6px}
+p,small,footer{color:#adb6d0;margin:0}footer{margin-top:auto;font-size:12px;background:#121528cc;padding:7px 10px;border-radius:8px}
+nav,fieldset{display:flex;gap:5px;border:none;padding:4px;border-radius:12px;margin:0;background:#0d101b}
+button,input{font:inherit;color:inherit;border-radius:9px;border:1px solid transparent}
+button{cursor:pointer;font-weight:600;background:transparent;padding:10px;flex:1;color:#b6bfd7}
+button[aria-pressed=true]{background:#292d41;color:white}
+label{display:block;font-weight:550;margin-top:14px;font-size:13px}
+input{display:block;width:100%;background:#0d101a;border-color:#363b51;padding:12px;margin-top:6px;font-size:15px}
+:focus-visible{outline:2px solid #998aff;outline-offset:2px}
+button[type=submit]{background:#715af6;margin-top:23px;color:white;padding:13px;width:100%}
+button:hover{filter:brightness(1.16)}button:disabled{opacity:.55}
+fieldset{padding:0;background:none;gap:10px}fieldset label{flex:1;cursor:pointer}
+fieldset input{position:absolute;opacity:0;width:1px}
+fieldset span{display:block;padding:10px 12px;border:1px solid #363b51;border-radius:10px}
+fieldset input:checked+span{border-color:#917fff;color:#c6bcff;background:#28234b}
+fieldset input:focus-visible+span{outline:2px solid #998aff}
+small{display:block;font-weight:400;font-size:12px}
+#auth-error{color:#ff9faf;margin-top:12px}
+@media(max-width:720px){main{max-width:460px;grid-template-columns:1fr}aside{padding:20px 24px;background:#181b2a}aside>:not(.brand){display:none}section{padding:22px}}
+</style>
 </head>
-<body class="min-h-screen flex items-center justify-center p-4">
-  <div class="terminal-panel w-full max-w-md p-6 shadow-2xl">
-    <div class="flex items-center justify-between mb-6">
-      <div>
-        <h1 class="text-xl font-bold tracking-tight text-white">NIFTY PaperTrade <span class="text-blue-500">PRO</span></h1>
-        <p class="text-xs text-slate-400 mt-0.5">Real-Time Options Simulation Terminal</p>
-      </div>
-      <span class="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-500/20 text-blue-400 border border-blue-500/30">PAPER ONLY</span>
-    </div>
-
-    <div class="flex border-b border-[#262c3d] mb-5">
-      <button id="tab-login" class="flex-1 pb-2.5 text-sm font-semibold border-b-2 border-blue-500 text-white">Sign In</button>
-      <button id="tab-register" class="flex-1 pb-2.5 text-sm font-semibold border-b-2 border-transparent text-slate-400 hover:text-slate-200">Create Account</button>
-    </div>
-
-    <div id="auth-error" class="hidden mb-4 p-2.5 rounded bg-red-500/15 border border-red-500/40 text-red-300 text-xs"></div>
-
-    <form id="login-form" class="space-y-4">
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">Username or Email</label>
-        <input id="login-ident" type="text" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="trader1" />
-      </div>
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">Password</label>
-        <input id="login-pass" type="password" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="••••••••" />
-      </div>
-      <button type="submit" class="w-full py-2.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm transition">Launch Terminal</button>
-    </form>
-
-    <form id="register-form" class="space-y-4 hidden">
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">Username</label>
-        <input id="reg-user" type="text" required minlength="3" class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="nifty_trader" />
-      </div>
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">Email</label>
-        <input id="reg-email" type="email" required class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="trader@example.com" />
-      </div>
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">Password (min 6 chars)</label>
-        <input id="reg-pass" type="password" required minlength="6" class="w-full px-3 py-2 rounded bg-[#0b0e14] border border-[#262c3d] text-white text-sm focus:outline-none focus:border-blue-500" placeholder="••••••••" />
-      </div>
-      <button type="submit" class="w-full py-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition">Create Paper Account (₹10,00,000)</button>
-    </form>
-  </div>
-
-  <script>
-    const tabLogin = document.getElementById("tab-login");
-    const tabReg = document.getElementById("tab-register");
-    const loginForm = document.getElementById("login-form");
-    const regForm = document.getElementById("register-form");
-    const errBox = document.getElementById("auth-error");
-
-    function showError(msg) {
-      errBox.textContent = Array.isArray(msg) ? msg.map((error) => error.msg).join(", ") : msg;
-      errBox.classList.remove("hidden");
+<body><main>
+<aside><div class="brand"><img width="36" src="/static/img/mark.svg" alt="">PaperTrade</div>
+<h1>Practice with<br><em>virtual capital.</em></h1>
+<p>Trade Indian stocks, futures and options in a personal paper account. Replay a session and review your results.</p>
+<footer>Paper orders only · No real funds</footer></aside>
+<section>
+<nav aria-label="Account"><button id="tab-login" aria-pressed="true">Sign in</button><button id="tab-register" aria-pressed="false">Create account</button></nav>
+<form id="login-form">
+<h2>Welcome back</h2><p>Sign in to your paper trading workspace.</p>
+<label>Email or username<input id="login-ident" required autocomplete="username" maxlength="255"></label>
+<label>Password<input id="login-pass" required type="password" autocomplete="current-password"></label>
+<button type="submit">Sign in →</button>
+</form>
+<form id="register-form" hidden>
+<h2>Create your account</h2><p>Both layouts are free and include all tools.</p>
+<fieldset aria-label="Default workspace">
+<label><input type="radio" name="plan" value="standard" checked><span>Standard<small>Single chart</small></span></label>
+<label><input type="radio" name="plan" value="pro"><span>Pro<small>Multi-chart desk</small></span></label>
+</fieldset>
+<label>Username<input id="reg-user" required minlength="3" maxlength="64" pattern="[A-Za-z0-9_.\-]+" autocomplete="username"></label>
+<label>Email<input id="reg-email" required type="email" autocomplete="email"></label>
+<label>Password<input id="reg-pass" required minlength="10" placeholder="At least 10 characters" type="password" autocomplete="new-password"></label>
+<label>Confirm password<input id="reg-confirm" required type="password" autocomplete="new-password"></label>
+<button type="submit">Create free account →</button>
+</form>
+<div id="auth-error" role="alert"></div>
+</section></main>
+<script>
+const el=id=>document.getElementById(id), error=el("auth-error");
+for(const tab of ["login","register"]){
+  el("tab-"+tab).onclick=()=>{
+    error.textContent="";
+    for(const key of ["login","register"]){
+      el(key+"-form").hidden=key!==tab;
+      el("tab-"+key).setAttribute("aria-pressed",String(key===tab));
     }
-    function clearError() {
-      errBox.classList.add("hidden");
-    }
-
-    tabLogin.addEventListener("click", () => {
-      clearError();
-      tabLogin.classList.add("border-blue-500", "text-white");
-      tabLogin.classList.remove("border-transparent", "text-slate-400");
-      tabReg.classList.remove("border-blue-500", "text-white");
-      tabReg.classList.add("border-transparent", "text-slate-400");
-      loginForm.classList.remove("hidden");
-      regForm.classList.add("hidden");
-    });
-
-    tabReg.addEventListener("click", () => {
-      clearError();
-      tabReg.classList.add("border-blue-500", "text-white");
-      tabReg.classList.remove("border-transparent", "text-slate-400");
-      tabLogin.classList.remove("border-blue-500", "text-white");
-      tabLogin.classList.add("border-transparent", "text-slate-400");
-      regForm.classList.remove("hidden");
-      loginForm.classList.add("hidden");
-    });
-
-    loginForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearError();
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username_or_email: document.getElementById("login-ident").value.trim(),
-          password: document.getElementById("login-pass").value,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showError(data.detail || "Login failed");
-      window.location.href = "/";
-    });
-
-    regForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      clearError();
-      const res = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: document.getElementById("reg-user").value.trim(),
-          email: document.getElementById("reg-email").value.trim(),
-          password: document.getElementById("reg-pass").value,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) return showError(data.detail || "Registration failed");
-      window.location.href = "/";
-    });
-  </script>
-</body>
-</html>
+    el(tab+"-form").querySelector("input:not([type=radio])").focus();
+  };
+  el(tab+"-form").onsubmit=async e=>{
+    e.preventDefault();
+    const form=e.currentTarget,button=form.querySelector("button");
+    const payload=tab==="login"?{username_or_email:el("login-ident").value.trim(),password:el("login-pass").value}
+      :{username:el("reg-user").value.trim(),email:el("reg-email").value.trim(),password:el("reg-pass").value,plan:form.elements.plan.value};
+    if(tab==="register" && payload.password!==el("reg-confirm").value){error.textContent="Passwords must match.";return;}
+    button.disabled=true;
+    error.textContent="";
+    try{
+      const response=await fetch("/api/auth/"+tab,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      const result=await response.json();
+      if(response.ok){location.replace("/");return;}
+      error.textContent=Array.isArray(result.detail)?result.detail.map(v=>v.loc.at(-1)+" · "+v.msg).join(", "):result.detail;
+    }catch{error.textContent="Couldn't reach PaperTrade. Please try again.";}
+    finally{button.disabled=false;}
+  };
+}
+</script></body></html>

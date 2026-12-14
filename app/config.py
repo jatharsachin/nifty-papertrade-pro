@@ -1,3 +1,5 @@
+import secrets
+from pydantic import Field
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -9,11 +11,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "NIFTY PaperTrade Pro"
+    APP_NAME: str = "PaperTrade Web"
     APP_ENV: str = "development"
     HOST: str = "0.0.0.0"
     PORT: int = 8000
-    SECRET_KEY: str = "dev-secret-key-change-in-production"
+    SECRET_KEY: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
+    PUBLIC_ORIGIN: str = "http://127.0.0.1:8000"
+    BROKER_KEY: str = ""
+    SOCKET_ORIGIN: str = ""
+    ENABLE_FYERS: bool = True
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 

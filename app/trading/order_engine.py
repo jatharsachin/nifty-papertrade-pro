@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -24,8 +25,9 @@ class OrderEngine:
     def __init__(self) -> None:
         self._user_locks: dict[int, asyncio.Lock] = {}
         self._tick_busy: bool = False
-        self._pending_prices: dict[str, float] = {}
+        self._pending_prices: deque[dict[str, float]] = deque()
         self._last_mtm_persist_ts: float = 0.0
+        self.owner_id = None
         self.practice = False
         self.simulated = False
 
@@ -505,23 +507,21 @@ class OrderEngine:
         await self._execute_fill(db, user, order, price, exit_reason=exit_reason)
 
     async def on_ticks(self, ticks: dict[str, dict[str, Any]]) -> None:
-        """Called on market ticks; coalesces rapid bursts so manual Exit/Order requests never queue behind ticks."""
-        if not ticks:
+        """Batch different symbols without overwriting a stop or target crossing."""
+        prices = {sym: float(t["ltp"]) for sym, t in ticks.items() if is_valid_price(t.get("ltp"))}
+        if not prices:
             return
-
-        for sym, t in ticks.items():
-            ltp = t.get("ltp")
-            if is_valid_price(ltp):
-                self._pending_prices[sym] = float(ltp)
-
-        if self._tick_busy or not self._pending_prices:
+        if self._pending_prices and prices.keys().isdisjoint(self._pending_prices[-1]):
+            self._pending_prices[-1].update(prices)
+        else:
+            self._pending_prices.append(prices)
+        if self._tick_busy:
             return
 
         self._tick_busy = True
         try:
             while self._pending_prices:
-                price_lookup = self._pending_prices
-                self._pending_prices = {}
+                price_lookup = self._pending_prices.popleft()
                 await self._process_price_batch(price_lookup)
         finally:
             self._tick_busy = False
@@ -530,10 +530,16 @@ class OrderEngine:
         import time
 
         async with AsyncSessionLocal() as db:
-            open_orders_res = await db.execute(select(Order).where(Order.status == "OPEN"))
+            orders = select(Order).where(Order.status == "OPEN")
+            positions = select(Position).where(Position.is_open.is_(True))
+            if self.owner_id is not None:
+                account = User.replay_owner_id == self.owner_id if self.practice else User.id == self.owner_id
+                orders = orders.join(User).where(account)
+                positions = positions.join(User).where(account)
+            open_orders_res = await db.execute(orders)
             open_orders = list(open_orders_res.scalars().all())
 
-            open_pos_res = await db.execute(select(Position).where(Position.is_open.is_(True)))
+            open_pos_res = await db.execute(positions)
             open_positions = list(open_pos_res.scalars().all())
 
             user_ids = {o.user_id for o in open_orders} | {p.user_id for p in open_positions}
@@ -548,11 +554,11 @@ class OrderEngine:
             for uid in user_ids:
                 u_orders = [o for o in open_orders if o.user_id == uid]
                 u_pos_snapshot = [p for p in open_positions if p.user_id == uid]
-                has_triggers = bool(u_orders) or any(
-                    p.sl_price is not None or p.target_price is not None or p.tsl_offset is not None or p.scale_out_enabled
-                    for p in u_pos_snapshot
+                # Throttle unrelated ticks only. A brief loss can trigger the daily limit.
+                relevant = any(o.symbol in price_lookup for o in u_orders) or any(
+                    p.symbol in price_lookup for p in u_pos_snapshot
                 )
-                if not has_triggers and not should_persist_mtm:
+                if not relevant and not should_persist_mtm:
                     continue
 
                 lock = self.get_user_lock(uid)

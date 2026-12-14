@@ -56,6 +56,7 @@ input[type="number"] { appearance: textfield; }
 #ws-status-dot { display: block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px #ffffff0b; }
 [data-feed="replay"] #btn-fyers-pill, [data-feed="replay"] #btn-replay-toggle { color: #ffc574; }
 [data-feed="live"] #btn-fyers-pill { color: var(--green-bright); }
+[data-feed="live"] #btn-fyers-api { border-color: #265947; color: var(--green-bright); }
 #btn-audio-toggle { padding: 0 8px; position: relative; }
 #btn-audio-toggle[aria-pressed="false"]::after { content: ""; position: absolute; height: 2px; width: 23px; transform: rotate(-48deg); background: currentColor; box-shadow: 0 2px #1b1f2c; }
 .workspace { max-width: 1900px; margin: auto; padding: var(--gap) clamp(12px, 1.6vw, 32px) 26px; display: flex; flex-direction: column; gap: var(--gap); }

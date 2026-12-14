@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.db.database import AsyncSessionLocal, init_db
 from app.db.models import Order, Position, RiskSettings, TradeHistory, User
 from app.main import app
-from app.market.ws_manager import MarketFeedManager, market_manager
+from app.market.ws_manager import MarketFeedManager
 from app.trading.order_engine import OrderEngine
 from app.trading.risk_manager import day_realized, evaluate_auto_square_off, exit_all_positions_for_user
 
@@ -69,8 +69,9 @@ async def test_journal_and_portfolio_agree_on_fees(trader):
     assert trade.net_pnl == pytest.approx(user.realized_pnl - user.total_charges)
 
 
-def test_basket_is_atomic_on_missing_quote_or_rejection():
+def test_basket_is_atomic_on_missing_quote_or_rejection(signin):
     with TestClient(app) as client:
+        market_manager = signin(client)
         before = client.get("/api/trading/orders").json()
         first = dict(CONTRACT, symbol="test_A")
         second = dict(CONTRACT, symbol="test_B", side="SELL", lots=20)
@@ -132,8 +133,9 @@ async def test_day_pnl_excludes_previous_sessions(trader):
     assert user.total_charges > 0
 
 
-def test_stale_contract_cannot_be_used_for_entry():
+def test_stale_contract_cannot_be_used_for_entry(signin):
     with TestClient(app) as client:
+        market_manager = signin(client)
         market_manager.latest_snapshot["connected"] = True
         market_manager.latest_ticks["old"] = {"ltp": 100, "received_at": 1}
         res = client.post("/api/trading/orders", json=dict(CONTRACT, symbol="old"))
@@ -162,3 +164,39 @@ async def test_rejected_reversal_leaves_existing_position_untouched(trader):
     pos = (await db.scalars(select(Position).where(Position.user_id == user.id))).one()
     assert pos.is_open and pos.lots == 1
     assert user.total_charges == fees and user.realized_pnl == 0
+
+
+@pytest.mark.asyncio
+async def test_burst_preserves_crossing_before_rebound():
+    import asyncio
+    engine = OrderEngine()
+    seen = []
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def collect(batch):
+        seen.append(batch["TEST"])
+        started.set()
+        await resume.wait()
+
+    engine._process_price_batch = collect
+    first = asyncio.create_task(engine.on_ticks({"TEST": {"ltp": 100}}))
+    await started.wait()
+    await engine.on_ticks({"TEST": {"ltp": 80}})
+    await engine.on_ticks({"TEST": {"ltp": 105}})
+    resume.set()
+    await first
+    assert seen == [100, 80, 105]
+
+
+@pytest.mark.asyncio
+async def test_daily_loss_checked_even_on_fast_tick(trader):
+    import time
+    db, user, engine = trader
+    risk = await db.scalar(select(RiskSettings).where(RiskSettings.user_id == user.id))
+    risk.daily_max_loss = 500
+    await db.commit()
+    order = await engine.place_order(db, user, **CONTRACT, order_type="MARKET", ltp=100)
+    engine._last_mtm_persist_ts = time.monotonic()
+    await engine.on_ticks({order.symbol: {"ltp": 60}})
+    await db.refresh(risk)
+    assert risk.kill_switch_triggered

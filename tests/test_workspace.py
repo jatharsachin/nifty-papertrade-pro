@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.market.history import fetch_day
 from app.market.symbol_master import Contract, IST, make_contract, symbol_master
-from app.market.ws_manager import market_manager
+from app.market.sessions import markets
 from app.trading.reports import performance
 
 SHARE = Contract("NSE:TEST-EQ", "Test", "TEST", "NSE_CM", "EQ", 1, .01)
@@ -18,7 +18,7 @@ FX = Contract("NSE:USDINR30DEC90.5CE", "Dollar", "USDINR", "NSE_CD", "CE", 1, .0
 
 
 @pytest.fixture
-def terminal(monkeypatch, tmp_path):
+def terminal(monkeypatch, tmp_path, signin):
     # Feed changes affect every book on this terminal. Use an independent terminal per test.
     from app.db import database
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -26,10 +26,8 @@ def terminal(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setitem(database.AsyncSessionLocal.kw, "bind", engine)
     monkeypatch.setattr(symbol_master, "contracts", {c.symbol:c for c in (SHARE, OIL, FX)})
-    monkeypatch.setattr(market_manager, "direct", None)
-    monkeypatch.setattr(market_manager, "active_underlying", "NSE:NIFTY50-INDEX")
-    monkeypatch.setattr(market_manager, "access_token", None)
     with TestClient(app) as client:
+        client.market = signin(client)
         yield client
         client.portal.call(engine.dispose)
 
@@ -75,7 +73,7 @@ def test_direct_exchange_tick_and_multiplier(terminal):
     body = dict(symbol=OIL.symbol, side="BUY", lots=1, option_type="FUT")
 
     def send(price, seconds=0):
-        client.portal.call(market_manager._handle_ws_tick, dict(symbol=OIL.symbol, ltp=price, exch_feed_time=time.time()-seconds))
+        client.portal.call(terminal.market._handle_ws_tick, dict(symbol=OIL.symbol, ltp=price, exch_feed_time=time.time()-seconds))
 
     send(4990, 120)
     assert client.post("/api/trading/orders", json=body).status_code == 400
@@ -96,7 +94,7 @@ def test_direct_exchange_tick_and_multiplier(terminal):
 def test_fractional_strike_and_currency_precision(terminal):
     client = terminal
     client.post("/api/market/underlying", json={"underlying":FX.symbol,"direct":True})
-    client.portal.call(market_manager._handle_ws_tick, dict(symbol=FX.symbol, ltp=.1225, exch_feed_time=time.time()))
+    client.portal.call(terminal.market._handle_ws_tick, dict(symbol=FX.symbol, ltp=.1225, exch_feed_time=time.time()))
     order = dict(symbol=FX.symbol, side="BUY", lots=2, option_type="CE", strike=90.5)
     item = client.post("/api/trading/orders", json=order).json()
     assert item["qty"] == 2000 and item["filled_price"] == .1225 and item["strike"] == 90.5
@@ -134,16 +132,20 @@ def test_feed_change_rejects_ticket_from_old_tab(terminal):
 
 
 def test_fyers_read_only_quote_and_chain(terminal, monkeypatch):
-    from app.market.fyers_client import fyers_service
+    fyers_service = terminal.market.broker
 
     model = Mock(spec=["quotes", "optionchain"])
     model.quotes.return_value = {"d":[{"s":"ok","v":{"lp":102.01, "bid":102, "ask":102.02, "tt":time.time()}}]}
     monkeypatch.setattr(fyers_service, "get_model", lambda token: model)
-    market_manager.access_token = "test-only"
+    terminal.market.access_token = "test-only"
     response = terminal.post("/api/market/underlying", json={"underlying":SHARE.symbol,"direct":True})
     assert response.status_code == 200
     snap = terminal.get("/api/market/snapshot").json()
     assert not snap["stale"] and snap["spot"]["bid"] == 102
+    terminal.portal.call(terminal.market._handle_ws_tick, dict(
+        symbol=SHARE.symbol, ltp=102.01, bid_price=0, ask_price=0, exch_feed_time=time.time()))
+    assert "bid" not in terminal.market.latest_ticks[SHARE.symbol]
+    assert snap["spot"]["bid"] == 102
     leg = dict(symbol=SHARE.symbol, option_type="EQ", side="BUY", lots=10)
     assert terminal.post("/api/trading/orders",json=leg).json()["filled_price"] == 102.01
     terminal.post("/api/trading/exit-all")
@@ -156,9 +158,9 @@ def test_fyers_read_only_quote_and_chain(terminal, monkeypatch):
     terminal.post("/api/market/underlying",json={"underlying":SHARE.symbol})
     snap = terminal.get("/api/market/snapshot").json()
     assert snap["chain"][0]["strike"] == 100.5
-    assert market_manager.entry_price("NSE:TESTCE") is None
+    assert terminal.market.entry_price("NSE:TESTCE") is None
     model.optionchain.assert_called_once()
-    market_manager.access_token = None
+    terminal.market.access_token = None
 
 
 def test_multi_market_basket_and_monitored_alert(terminal):
@@ -166,7 +168,7 @@ def test_multi_market_basket_and_monitored_alert(terminal):
 
     def select_and_tick(item, price):
         client.post("/api/market/underlying", json={"underlying":item.symbol, "direct":True})
-        client.portal.call(market_manager._handle_ws_tick, dict(symbol=item.symbol, ltp=price, exch_feed_time=time.time()))
+        client.portal.call(terminal.market._handle_ws_tick, dict(symbol=item.symbol, ltp=price, exch_feed_time=time.time()))
 
     select_and_tick(SHARE, 100)
     client.post("/api/trading/alerts", json=dict(symbol=SHARE.symbol, direction="below", threshold=99))
@@ -176,7 +178,7 @@ def test_multi_market_basket_and_monitored_alert(terminal):
     preview = client.post("/api/trading/basket/preview", json=basket).json()
     assert not preview["hedge_applied"] and preview["total_margin"] == 76000
     assert client.post("/api/trading/basket", json=basket).json()["executed_count"] == 2
-    client.portal.call(market_manager._handle_ws_tick, dict(symbol=SHARE.symbol, ltp=98, exch_feed_time=time.time()))
+    client.portal.call(terminal.market._handle_ws_tick, dict(symbol=SHARE.symbol, ltp=98, exch_feed_time=time.time()))
     assert client.get("/api/trading/alerts").json()[0]["fired_price"] == 98
     assert client.get("/api/market/snapshot").json()["spot"]["ltp"] == 5000
     assert client.post("/api/trading/exit-all").json()["closed_positions"] == 2

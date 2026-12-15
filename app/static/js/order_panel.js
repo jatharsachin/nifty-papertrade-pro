@@ -90,8 +90,8 @@ export class OrderPanelController {
       return;
     }
     this.priceRow.classList.remove("hidden");
-    this.wrapLimit.classList.toggle("hidden", t !== "LIMIT");
-    this.wrapTrig.classList.toggle("hidden", t !== "SL" && t !== "TSL");
+    this.wrapLimit.classList.toggle("hidden", !["LIMIT", "SL-LIMIT"].includes(t));
+    this.wrapTrig.classList.toggle("hidden", !["SL", "SL-LIMIT", "TSL"].includes(t));
     this.wrapTrail.classList.toggle("hidden", t !== "TSL");
   }
 
@@ -147,7 +147,7 @@ export class OrderPanelController {
       this.estMargin.textContent = "--";
       return;
     }
-    const px = this.ordType.value === "LIMIT" && Number(this.priceInput.value) > 0
+    const px = ["LIMIT", "SL-LIMIT"].includes(this.ordType.value) && Number(this.priceInput.value) > 0
       ? Number(this.priceInput.value)
       : Number(this.selected.ltp || 0);
     const margin = this.selected.option_type === "FUT" ? px * qty * (this.marginConfig?.futures_fraction ?? 0.15)
@@ -173,8 +173,8 @@ export class OrderPanelController {
       side: this.side,
       order_type: otype,
       lots,
-      price: otype === "LIMIT" ? Number(this.priceInput.value) : null,
-      trigger_price: (otype === "SL" || otype === "TSL") ? Number(this.trigInput.value) : null,
+      price: ["LIMIT", "SL-LIMIT"].includes(otype) ? Number(this.priceInput.value) : null,
+      trigger_price: ["SL", "SL-LIMIT", "TSL"].includes(otype) ? Number(this.trigInput.value) : null,
       trail_offset: otype === "TSL" ? Number(this.trailInput.value) : null,
       sl_price: Number(this.attachSl.value) > 0 ? Number(this.attachSl.value) : null,
       target_price: Number(this.attachTgt.value) > 0 ? Number(this.attachTgt.value) : null,
@@ -194,7 +194,8 @@ export class OrderPanelController {
         this.onOrderPlaced?.(order);
       }
     } catch (err) {
-      showToast(err.message, "error");
+      const outdated = otype === "SL-LIMIT" && err.message.includes("MARKET|LIMIT|SL|TSL");
+      showToast(outdated ? "Restart the paper trading server to enable SL-Limit." : err.message, "error");
     } finally {
       this.submitting = false;
       this.submitBtn.disabled = this.paused;

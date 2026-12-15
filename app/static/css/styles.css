@@ -135,6 +135,10 @@ select option { background: #161926; }
 .protect label { font-size: 12px; color: var(--text-secondary); }
 .protect input { display: block; width: 100%; margin-top: 5px; padding: 7px 10px; color: white; }
 .quick-foot { padding: 10px 16px; }
+#modal-order { background: rgb(0 0 0 / 20%); }
+.closed-heading { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:14px; border-top:1px solid var(--border); font-size:13px; }
+#closed-tbody td { white-space:nowrap; font-variant-numeric:tabular-nums; }
+#closed-tbody small { margin-left:8px; color:var(--text-secondary); }
 #positions-orders-card button[id^="pos-tab"] { padding: 8px 12px; font-size: 13px; border-radius: 7px; }
 .desk .oc-table th { background: #10131c; padding: 10px 14px; border-color: var(--border); }
 .desk .oc-table td { padding: 10px 14px; }
@@ -306,12 +310,16 @@ input:focus, select:focus {
   .sb-btn { width: 32px; height: 30px; }
   .oi-bar-wrap-ce, .oi-bar-wrap-pe { height: 35px; }
 }
-@media (max-width: 1180px) {
+@media (max-width: 1290px) {
   .nav-pill { padding: 0 8px; }
   .nav-pill svg { display: none; }
   .topbar { padding-inline: 12px; }
   .tools { gap: 5px; }
   .metrics > * { padding-inline: 10px; }
+}
+@media (min-width: 1001px) and (max-width: 1080px) {
+  .nav-pill { padding-inline: 5px; }
+  .topbar nav { gap: 0; }
 }
 @media (max-width: 1000px) {
   .topbar { flex-wrap: wrap; padding-top: 10px; }
@@ -369,6 +377,8 @@ input:focus, select:focus {
   [id^="modal-"] > .pro-card { padding: 16px; }
 }
 @media (max-width: 385px) {
+  .nav-pill { font-size: 9.5px; }
+  .topbar .control { padding-inline: 5px; }
   .brand { font-size: 0; gap: 0; }
   .metrics > * { padding-inline: 5px; }
   .metrics small { font-size: 10px; }

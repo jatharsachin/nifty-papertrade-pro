@@ -1,12 +1,12 @@
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.trading.books import stable_feed, trading_account
@@ -17,7 +17,7 @@ from app.db.database import get_db
 from app.db.models import MasterSettings, Order, Position, RiskSettings, TradeHistory, User
 from app.market.greeks import format_nifty_option_symbol, is_valid_price, round_currency
 from app.market.sessions import active_market
-from app.trading.risk_manager import day_realized, exit_all_positions_for_user
+from app.trading.risk_manager import day_realized, day_start, exit_all_positions_for_user
 
 settings = get_settings()
 router = APIRouter(prefix="/api/trading", tags=["trading"], dependencies=[Depends(stable_feed)])
@@ -29,7 +29,7 @@ class PlaceOrderRequest(BaseModel):
     option_type: str = Field(pattern=r"^(CE|PE|FUT|EQ)$")
     expiry: str = ""
     side: str = Field(pattern=r"^(BUY|SELL)$")
-    order_type: str = Field(default="MARKET", pattern=r"^(MARKET|LIMIT|SL|TSL)$")
+    order_type: str = Field(default="MARKET", pattern=r"^(MARKET|LIMIT|SL|SL-LIMIT|TSL)$")
     lots: int = Field(ge=1, le=1000000)
     price: Optional[float] = None
     trigger_price: Optional[float] = None
@@ -120,7 +120,8 @@ def _serialize_order(o: Order, reason=None) -> dict:
         "option_type": o.option_type,
         "expiry": o.expiry,
         "side": o.side,
-        "order_type": o.order_type,
+        "order_type": "SL-LIMIT" if o.order_type == "SL-LIMIT-ON" else o.order_type,
+        "triggered": o.order_type == "SL-LIMIT-ON",
         "qty": o.qty,
         "lots": o.lots,
         "price": o.price,
@@ -368,6 +369,7 @@ async def list_orders(
 @router.get("/positions")
 async def list_positions(
     include_closed: bool = Query(default=False),
+    with_today: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
@@ -380,7 +382,33 @@ async def list_positions(
     for p in res.scalars().all():
         live_ltp = market_manager.get_ltp(p.symbol)
         items.append(_serialize_position(p, live_ltp))
+    if with_today:
+        return {"positions": items, "exits": await today_exits(db, current_user.id)}
     return items
+
+
+async def today_exits(db: AsyncSession, user_id: int):
+    """Group today's fills by position, keeping re-entries separate."""
+    start = day_start(None)
+    t = TradeHistory
+    last = func.max(t.exit_time)
+    rows = await db.execute(
+        select(t.position_id, t.symbol, t.side, Position.is_open, last,
+               func.sum(t.qty), func.sum(t.qty * t.entry_price), func.sum(t.qty * t.exit_price),
+               func.sum(t.charges), func.sum(t.net_pnl))
+        .join(Position, Position.id == t.position_id)
+        .where(t.user_id == user_id, Position.user_id == user_id,
+               t.exit_time >= start, t.exit_time < start + timedelta(days=1))
+        .group_by(t.position_id, t.symbol, t.side, Position.is_open)
+        .order_by(last.desc(), t.position_id.desc())
+    )
+    return [
+        {"position_id": pid, "symbol": symbol, "side": side, "partial": is_open,
+         "qty": qty, "entry_price": entry / qty, "exit_price": exit_value / qty,
+         "charges": round(fees, 2), "net_pnl": round(net, 2),
+         "exit_time": (stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).isoformat()}
+        for pid, symbol, side, is_open, stamp, qty, entry, exit_value, fees, net in rows if qty
+    ]
 
 
 @router.patch("/positions/{position_id}/sl-target")
@@ -815,7 +843,6 @@ async def get_storage_info(
     current_user: User = Depends(trading_account), market_manager=Depends(active_market),
 ):
     from pathlib import Path
-    from sqlalchemy import func
 
     orders_cnt = (await db.execute(select(func.count(Order.id)).where(Order.user_id == current_user.id))).scalar() or 0
     pos_cnt = (await db.execute(select(func.count(Position.id)).where(Position.user_id == current_user.id, Position.is_open.is_(True)))).scalar() or 0

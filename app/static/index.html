@@ -6,7 +6,7 @@
   <title>PaperTrade · Web terminal</title>
   <link rel="icon" href="/static/img/mark.svg" />
   <link rel="stylesheet" href="/static/vendor/utilities.css" />
-  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261215c" />
   <script defer src="/static/vendor/lightweight-charts-4.2.0.js"></script>
   <link rel="stylesheet" href="/static/css/workspace.css?v=20261214b" />
 </head>
@@ -17,6 +17,7 @@
       <button id="nav-terminal" class="nav-pill active" aria-current="page"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 3v5m0 9v4M3 8h4v9H3zM12 2v3m0 8v5M10 5h4v8h-4zM19 7v4m0 7v4m-2-11h4v7h-4z"/></svg> Trade</button>
       <button id="nav-chain" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M3 15h18M9 4v16m6-16v16"/></svg> Chain</button>
       <button id="nav-positions" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0M12 12v3"/></svg> Positions</button>
+      <button id="nav-orders" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM8 12h8M8 16h5"/></svg> Orders</button>
       <button id="nav-basket" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M2 9h20l-3 11H5zM6 9l4-6m8 6-4-6M9 13v3m6-3v3"/></svg> Basket</button>
       <button id="nav-journal" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M5 19V5q0-2 2-2h12v18H7a2 2 0 0 1 0-4h12M9 8h6M9 11h4"/></svg> Journal</button>
       <button id="nav-storage" class="nav-pill"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 17h10m4 0h4M7 4h4v4H7zM13 15h4v4h-4z"/></svg> Settings</button>
@@ -256,8 +257,9 @@
         <div class="flex items-center gap-3 text-xs">
           <input id="oc-search-strike" type="number" placeholder="Search strike..." class="w-32 px-2.5 py-1 rounded-lg bg-[#080c14] border border-slate-700 text-xs text-white tabular-nums" />
           <select id="strike-range-select" class="bg-[#080c14] border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200">
+            <option value="6" selected>±6 Strikes</option>
             <option value="8">±8 Strikes</option>
-            <option value="12" selected>±12 Strikes</option>
+            <option value="12">±12 Strikes</option>
             <option value="99">All Strikes</option>
           </select>
         </div>
@@ -311,13 +313,27 @@
         <div class="tools"><span id="pos-total-mtm">MTM ₹0.00</span>
           <button id="btn-exit-all" class="danger" title="Close positions and cancel all open orders">Exit all</button></div>
       </div>
-      <div id="panel-positions" class="overflow-x-auto">
+      <div id="panel-positions">
+        <div class="overflow-x-auto">
         <table class="w-full text-left oc-table tabular-nums">
           <thead>
             <tr><th>Contract</th><th>Qty</th><th>Avg</th><th>LTP</th><th>SL / Tgt</th><th>MTM</th><th class="text-right">Action</th></tr>
           </thead>
           <tbody id="positions-tbody"><tr><td colspan="7" class="text-center py-8 text-slate-500">No active positions</td></tr></tbody>
         </table>
+        </div>
+        <section id="closed-today">
+          <div class="closed-heading">
+            <strong>Closed today (<span id="closed-count">0</span>)</strong>
+            <span>Net P&amp;L <strong id="closed-net"></strong></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left oc-table tabular-nums">
+              <thead><tr><th>Contract</th><th>Exited qty</th><th>Avg entry</th><th>Avg exit</th><th>Charges</th><th>Net P&amp;L</th><th>Exit (IST)</th></tr></thead>
+              <tbody id="closed-tbody"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
       <div id="panel-orders" class="hidden overflow-x-auto">
         <table class="w-full text-left oc-table tabular-nums">
@@ -498,7 +514,7 @@
 
 
   <!-- FLOATING ORDER TICKET MODAL (OPENS ON DEMAND, NOT STICKY) -->
-  <div id="modal-order" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div id="modal-order" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
     <div class="pro-card w-full max-w-md p-6">
       <div class="flex items-center justify-between pb-3.5 mb-4 border-b border-slate-800">
         <div class="min-w-0 pr-2">
@@ -527,7 +543,8 @@
             <select id="ord-type" class="w-full px-3 py-2 rounded-xl bg-[#080c14] border border-slate-700 text-xs text-white">
               <option value="MARKET">MARKET</option>
               <option value="LIMIT">LIMIT</option>
-              <option value="SL">SL</option>
+              <option value="SL">SL-Market</option>
+              <option value="SL-LIMIT">SL-Limit</option>
               <option value="TSL">TSL</option>
             </select>
           </div>
@@ -790,6 +807,6 @@
 
   <div role="status" aria-live="polite" id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261214b"></script>
+  <script type="module" src="/static/js/app.js?v=20261215d"></script>
 </body>
 </html>

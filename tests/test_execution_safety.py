@@ -12,6 +12,7 @@ from app.db.models import Order, Position, RiskSettings, TradeHistory, User
 from app.main import app
 from app.market.ws_manager import MarketFeedManager
 from app.trading.order_engine import OrderEngine
+from app.trading.router import today_exits
 from app.trading.risk_manager import day_realized, evaluate_auto_square_off, exit_all_positions_for_user
 
 CONTRACT = dict(strike=25900, expiry="2026-12-17", option_type="CE", lots=1, side="BUY")
@@ -115,9 +116,21 @@ async def test_partial_exit_then_exit_all_allocates_entry_fees_once(trader):
     db, user, engine = trader
     start = await engine.place_order(db, user, **{**CONTRACT, "lots": 3}, order_type="MARKET", ltp=100)
     await engine.place_order(db, user, **{**CONTRACT, "side": "SELL"}, order_type="MARKET", ltp=102)
+    partial, = await today_exits(db, user.id)
+    assert partial["partial"]
     await exit_all_positions_for_user(db, user, {start.symbol: 105})
     history = (await db.scalars(select(TradeHistory).where(TradeHistory.user_id == user.id))).all()
     assert len(history) == 2
+    closed, = await today_exits(db, user.id)
+    assert not closed["partial"]
+    assert closed["qty"] == 3 * partial["qty"]
+    assert closed["exit_price"] == pytest.approx(sum(t.exit_price * t.qty for t in history) / closed["qty"])
+    assert closed["net_pnl"] == pytest.approx(sum(t.net_pnl for t in history))
+    assert await today_exits(db, -1) == []
+    for trade in history:
+        trade.exit_time -= timedelta(days=1)
+    await db.flush()
+    assert await today_exits(db, user.id) == []
     assert sum(t.charges for t in history) == pytest.approx(user.total_charges)
     assert sum(t.net_pnl for t in history) == pytest.approx(user.realized_pnl - user.total_charges)
 
@@ -200,3 +213,20 @@ async def test_daily_loss_checked_even_on_fast_tick(trader):
     await engine.on_ticks({order.symbol: {"ltp": 60}})
     await db.refresh(risk)
     assert risk.kill_switch_triggered
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side,d", [("BUY", 1), ("SELL", -1)])
+async def test_sl_limit_gap_and_reversal(trader, side, d):
+    db, user, engine = trader
+    params = dict(CONTRACT, side=side, order_type="SL-LIMIT", ltp=100, trigger_price=100+5*d)
+    with pytest.raises(ValueError, match="trigger"):
+        await engine.place_order(db, user, **params, price=100+4*d)
+    order = await engine.place_order(db, user, **params, price=100+6*d)
+    with patch("app.trading.order_engine.evaluate_auto_square_off", return_value=False):
+        for move, expected in [(2, "SL-LIMIT"), (9, "SL-LIMIT-ON"), (8, "SL-LIMIT-ON")]:
+            await engine.on_ticks({order.symbol: {"ltp": 100+move*d}})
+            await db.refresh(order)
+            assert (order.status, order.order_type) == ("OPEN", expected)
+        await engine.on_ticks({order.symbol: {"ltp": 100+3*d}})
+        await db.refresh(order)
+        assert (order.status, order.filled_price) == ("FILLED", 100+3*d)

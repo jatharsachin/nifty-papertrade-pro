@@ -3,10 +3,10 @@ import { scopePreferences, apiFetch, escapeHTML, fmtPrice, fmtINR, loadPrefs, sa
 import { audioAlerts } from "./audio.js";
 import { ChartController } from "./chart.js";
 import { JournalController } from "./journal.js";
-import { OptionChainController } from "./option_chain.js?v=20261214b";
-import { OrderPanelController } from "./order_panel.js";
+import { OptionChainController } from "./option_chain.js?v=20261215d";
+import { OrderPanelController } from "./order_panel.js?v=20261215c";
 import { renderPayoffChart } from "./payoff.js";
-import { PositionsController } from "./positions.js";
+import { PositionsController } from "./positions.js?v=20261215c";
 import { MarketWebSocket } from "./ws.js";
 
 class TerminalApp {
@@ -134,10 +134,12 @@ class TerminalApp {
   _bindTabs() {
     document.getElementById("nav-terminal")?.addEventListener("click", () => this.switchMainTab("terminal"));
     document.getElementById("nav-chain")?.addEventListener("click", () => this.switchMainTab("chain"));
-    document.getElementById("nav-positions")?.addEventListener("click", () => {
-      this.switchMainTab("positions");
-      this.positions.refresh();
-    });
+    for (const tab of ["positions", "orders"]) {
+      document.getElementById("nav-" + tab)?.addEventListener("click", () => {
+        this.switchMainTab(tab);
+        this.positions.refresh();
+      });
+    }
     document.getElementById("nav-basket")?.addEventListener("click", () => {
       this.switchMainTab("basket");
       this._renderBasketAndPayoff();
@@ -151,28 +153,27 @@ class TerminalApp {
       this.refreshStorage();
     });
 
-    const posTab = document.getElementById("pos-tab-active");
-    const ordTab = document.getElementById("pos-tab-orders");
-    const posPanel = document.getElementById("panel-positions");
-    const ordPanel = document.getElementById("panel-orders");
+    for (const [id, tab] of [["pos-tab-active", "positions"], ["pos-tab-orders", "orders"]]) {
+      document.getElementById(id)?.addEventListener("click", () => {
+        if (["positions", "orders"].includes(this.activeTab)) this.switchMainTab(tab);
+        else this.showBookPanel(tab);
+      });
+    }
+  }
 
-    posTab?.addEventListener("click", () => {
-      posTab.className = "px-2.5 py-1 rounded text-xs font-semibold bg-blue-600 text-white";
-      ordTab.className = "px-2.5 py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#1b253a]";
-      posPanel.classList.remove("hidden");
-      ordPanel.classList.add("hidden");
-    });
-
-    ordTab?.addEventListener("click", () => {
-      ordTab.className = "px-2.5 py-1 rounded text-xs font-semibold bg-blue-600 text-white";
-      posTab.className = "px-2.5 py-1 rounded text-xs font-semibold text-slate-300 hover:bg-[#1b253a]";
-      ordPanel.classList.remove("hidden");
-      posPanel.classList.add("hidden");
-    });
+  showBookPanel(tab) {
+    for (const [id, panel] of [["pos-tab-active", "positions"], ["pos-tab-orders", "orders"]]) {
+      const selected = panel === tab;
+      const button = document.getElementById(id);
+      button.className = "px-3 py-1.5 rounded-lg text-xs font-semibold " +
+        (selected ? "bg-blue-600 text-white" : "text-slate-300 hover:bg-slate-800");
+      button.setAttribute("aria-pressed", String(selected));
+      document.getElementById("panel-" + panel).classList.toggle("hidden", !selected);
+    }
   }
 
   switchMainTab(tab) {
-    if (!["terminal", "positions", "chain", "basket", "storage", "journal"].includes(tab)) tab = "terminal";
+    if (!["terminal", "positions", "orders", "chain", "basket", "storage", "journal"].includes(tab)) tab = "terminal";
     if (tab !== this.activeTab) window.scrollTo(0, 0);
     this.activeTab = tab;
     savePref("activeTab", tab);
@@ -187,6 +188,7 @@ class TerminalApp {
       terminal: document.getElementById("nav-terminal"),
       chain: document.getElementById("nav-chain"),
       positions: document.getElementById("nav-positions"),
+      orders: document.getElementById("nav-orders"),
       basket: document.getElementById("nav-basket"),
       journal: document.getElementById("nav-journal"),
       storage: document.getElementById("nav-storage"),
@@ -202,7 +204,9 @@ class TerminalApp {
     if (tab === "chain" && this.lastSnap) this.optionChain.render(this.lastSnap);
     const posCard = document.getElementById("positions-orders-card");
     if (posCard) {
-      posCard.classList.toggle("hidden", tab !== "terminal" && tab !== "chain" && tab !== "positions");
+      const bookTab = tab === "positions" || tab === "orders";
+      posCard.classList.toggle("hidden", !bookTab && tab !== "terminal" && tab !== "chain");
+      if (bookTab) this.showBookPanel(tab);
     }
     if (tab === "terminal") {
       requestAnimationFrame(() => this.chart.chart?.timeScale().fitContent());

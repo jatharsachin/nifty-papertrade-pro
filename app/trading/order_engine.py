@@ -152,8 +152,8 @@ class OrderEngine:
             raise ValueError("Unsupported instrument type")
         if option_type in ("EQ", "FUT") and not symbol:
             raise ValueError("Choose an exact market symbol")
-        if order_type not in ("MARKET", "LIMIT", "SL", "TSL"):
-            raise ValueError("order_type must be MARKET, LIMIT, SL, or TSL")
+        if order_type not in ("MARKET", "LIMIT", "SL", "SL-LIMIT", "TSL"):
+            raise ValueError("Unsupported order type")
         if lots <= 0:
             raise ValueError("lots must be >= 1")
         if not is_valid_price(ltp):
@@ -174,10 +174,15 @@ class OrderEngine:
         trig_px = symbol_master.price(sym, trigger_price) if is_valid_price(trigger_price) else None
         t_offset = symbol_master.price(sym, trail_offset) if is_valid_price(trail_offset) else None
 
-        if order_type == "LIMIT" and (not is_valid_price(price) or limit_px <= 0):
+        if order_type in ("LIMIT", "SL-LIMIT") and (not is_valid_price(price) or limit_px <= 0):
             raise ValueError("LIMIT order requires a valid limit price")
-        if order_type == "SL" and not is_valid_price(trig_px):
+        if order_type in ("SL", "SL-LIMIT") and not is_valid_price(trig_px):
             raise ValueError("SL order requires a valid trigger price")
+        if order_type == "SL-LIMIT":
+            if side == "BUY" and not current_ltp < trig_px <= limit_px:
+                raise ValueError("Buy SL-Limit requires LTP < trigger ≤ limit")
+            if side == "SELL" and not current_ltp > trig_px >= limit_px:
+                raise ValueError("Sell SL-Limit requires LTP > trigger ≥ limit")
         if order_type == "TSL":
             if not is_valid_price(trig_px) or not is_valid_price(t_offset):
                 raise ValueError("TSL order requires valid trigger_price and trail_offset")
@@ -581,7 +586,14 @@ class OrderEngine:
                             continue
                         cur = symbol_master.price(order.symbol, ltp)
 
-                        if order.order_type == "LIMIT":
+                        if order.order_type == "SL-LIMIT":
+                            if (order.side == "BUY" and cur >= order.trigger_price) or (
+                                order.side == "SELL" and cur <= order.trigger_price
+                            ):
+                                # Persist activation across gaps, reversals and restarts.
+                                order.order_type = "SL-LIMIT-ON"
+
+                        if order.order_type in ("LIMIT", "SL-LIMIT-ON"):
                             if (order.side == "BUY" and cur <= order.price) or (
                                 order.side == "SELL" and cur >= order.price
                             ):

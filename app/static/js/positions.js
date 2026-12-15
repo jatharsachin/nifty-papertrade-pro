@@ -1,6 +1,32 @@
 import {orderEvents} from "./workspace.js";
 import {escapeHTML, fmtPrice} from "./api.js";
-import { apiFetch, fmtINR, showToast } from "./api.js";
+import { apiFetch, fmtINR, istDay, showToast } from "./api.js";
+
+// SQLite timestamps from older servers omit the UTC offset.
+const utcStamp = value => Date.parse(/(Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + "Z");
+
+export function journalExits(trades, positions, day) {
+  const start = Date.parse(day + "T00:00:00+05:30");
+  const key = (row, stamp) => JSON.stringify([row.symbol, row.side, utcStamp(stamp)]);
+  const open = new Set(positions.map(p => key(p, p.created_at)));
+  const groups = new Map();
+  for (const trade of trades) {
+    const time = utcStamp(trade.exit_time);
+    if (!(time >= start && time < start + 86400000 && trade.qty > 0)) continue;
+    const id = key(trade, trade.entry_time);
+    const row = groups.get(id) ?? {symbol: trade.symbol, side: trade.side, partial: open.has(id),
+      qty: 0, entry_price: 0, exit_price: 0, charges: 0, net_pnl: 0, exit_time: time};
+    row.qty += trade.qty;
+    row.entry_price += trade.entry_price * trade.qty;
+    row.exit_price += trade.exit_price * trade.qty;
+    row.charges += trade.charges;
+    row.net_pnl += trade.net_pnl;
+    row.exit_time = Math.max(time, row.exit_time);
+    groups.set(id, row);
+  }
+  return [...groups.values()].map(row => ({...row, entry_price: row.entry_price / row.qty,
+    exit_price: row.exit_price / row.qty})).sort((a,b) => b.exit_time - a.exit_time);
+}
 
 export class PositionsController {
   constructor({ onChanged }) {
@@ -85,12 +111,13 @@ export class PositionsController {
   async refresh() {
     const version = this.version = (this.version || 0) + 1;
     try {
-      const [positions, orders] = await Promise.all([
-        apiFetch("/api/trading/positions"),
+      const [book, orders] = await Promise.all([
+        apiFetch("/api/trading/positions?with_today=true"),
         apiFetch("/api/trading/orders"),
       ]);
       if (version !== this.version) return;
-      this.positions = positions || [];
+      this.positions = book.positions ?? book;
+      if (!Array.isArray(book)) this.renderExits(book.exits);
       if (this.ordersKey) orderEvents(this.orders, orders || []);
       this.orders = orders || [];
       this.renderPositions();
@@ -100,6 +127,20 @@ export class PositionsController {
       const quick = document.getElementById("scalp-live-mtm");
       quick.textContent = this.totalMtmEl.textContent;
       quick.className = this.totalMtmEl.className;
+      if (Array.isArray(book)) {
+        const day = istDay();
+        const journalKey = JSON.stringify([document.body.dataset.mode, day, key, book.map(p => [p.id, p.qty])]);
+        if (journalKey !== this.journalKey) {
+          try {
+            const journal = await apiFetch("/api/trading/journal?limit=1000");
+            if (version !== this.version) return;
+            this.renderExits(journalExits(journal.trades, book, day));
+            this.journalKey = journalKey;
+          } catch {
+            if (version === this.version) this.renderExits(null);
+          }
+        }
+      }
     } catch {
       // Handled by apiFetch
     }
@@ -124,6 +165,38 @@ export class PositionsController {
       }
     }
     if (changed) this.renderPositions();
+  }
+
+  renderExits(exits) {
+    const key = JSON.stringify(exits);
+    if (this.exitsKey === key) return;
+    const tbody = document.getElementById("closed-tbody");
+    if (!exits?.length) {
+      document.getElementById("closed-count").textContent = exits ? "0" : "–";
+      document.getElementById("closed-net").textContent = exits ? fmtINR(0) : "–";
+      document.getElementById("closed-net").className = "";
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center">${exits ? "No positions closed today" : "Unable to load closed positions. Retrying…"}</td></tr>`;
+      this.exitsKey = key;
+      return;
+    }
+    const total = exits.reduce((sum, row) => sum + Math.round(row.net_pnl * 100), 0) / 100;
+    const color = value => value > 0 ? "text-up" : value < 0 ? "text-down" : "";
+    const net = document.getElementById("closed-net");
+    net.textContent = fmtINR(total);
+    net.className = color(total);
+    document.getElementById("closed-count").textContent = String(exits.length);
+    const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", timeStyle: "medium" });
+    tbody.innerHTML = exits.map(row => `
+      <tr class="oc-row">
+        <td><strong>${escapeHTML(row.symbol)}</strong><small>${escapeHTML(row.side)}${row.partial ? " · Partial" : ""}</small></td>
+        <td>${row.qty}</td>
+        <td>${fmtPrice(+row.entry_price.toFixed(4))}</td>
+        <td>${fmtPrice(+row.exit_price.toFixed(4))}</td>
+        <td>${fmtINR(row.charges)}</td>
+        <td class="font-semibold ${color(row.net_pnl)}">${fmtINR(row.net_pnl)}</td>
+        <td>${clock.format(new Date(row.exit_time))}</td>
+      </tr>`).join("");
+    this.exitsKey = key;
   }
 
   renderPositions() {
@@ -213,10 +286,10 @@ export class PositionsController {
         return `
           <tr class="oc-row">
             <td><span class="font-semibold text-white">${escapeHTML(o.symbol)}</span> <span class="text-[10px] text-slate-400">${o.side}</span></td>
-            <td>${o.order_type}</td>
+            <td>${o.order_type}${o.order_type === "SL-LIMIT" ? `<br><small>Trigger ${fmtPrice(o.trigger_price)} · Limit ${fmtPrice(o.price)}</small>` : ""}</td>
             <td>${o.qty}</td>
             <td>${fmtPrice(Number(px || 0))}</td>
-            <td class="font-semibold ${stCls}">${o.status}</td>
+            <td class="font-semibold ${stCls}">${o.status === "OPEN" && o.order_type === "SL-LIMIT" ? (o.triggered ? "LIMIT OPEN" : "TRIGGER PENDING") : o.status}</td>
             <td class="text-right">
               ${o.status === "OPEN" ? `<button class="btn-micro bg-red-600/80 text-white" data-ord-cancel="${o.id}">Cancel</button>` : "-"}
             </td>

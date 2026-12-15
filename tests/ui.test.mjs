@@ -70,3 +70,20 @@ test("Max Pain follows OI across the full unsorted chain and picks the lower tie
     assert.equal(maxPainStrike({...snap,...state}),null);
   }
 });
+
+import { journalExits } from "../app/static/js/positions.js";
+
+test("legacy positions use journal fills inside IST day, separating re-entries", () => {
+  const t = {symbol:"ABC",side:"BUY",entry_time:"2026-12-14T18:20:00",qty:2,
+    exit_time:"2026-12-14T18:30:00", entry_price:100,exit_price:105,charges:1,net_pnl:9};
+  const rows = journalExits([t,{...t,exit_time:"2026-12-14T18:29:59Z"},
+    {...t,exit_time:"2026-12-15T18:30:00Z"},
+    {...t,qty:1,exit_price:108,net_pnl:7},
+    {...t,entry_time:"2026-12-15T01:00:00Z",exit_time:"2026-12-15T02:00:00Z"}],
+    [{...t,created_at:t.entry_time}], "2026-12-15");
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].partial,false);
+  assert.equal(rows[1].partial,true);
+  assert.equal(rows[1].exit_price,106);
+  assert.equal(rows[1].net_pnl,16);
+});

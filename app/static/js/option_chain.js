@@ -43,7 +43,7 @@ export class OptionChainController {
     this.onSelectOrder = onSelectOrder;
     this.onSelectChart = onSelectChart;
     const prefs = loadPrefs();
-    this.strikeRange = Number(prefs.strikeRange || 12);
+    this.strikeRange = Number(prefs.chainStrikeRange || 6);
     const rangeSel = document.getElementById("strike-range-select");
     if (rangeSel) rangeSel.value = String(this.strikeRange);
     this.searchStrike = "";
@@ -51,8 +51,8 @@ export class OptionChainController {
     this._renderedKey = "";
 
     rangeSel?.addEventListener("change", (e) => {
-      this.strikeRange = Number(e.target.value || 12);
-      savePref("strikeRange", this.strikeRange);
+      this.strikeRange = Number(e.target.value || 6);
+      savePref("chainStrikeRange", this.strikeRange);
       this._renderedKey = "";
       if (this.lastChain) this.render(this.lastChain);
     });
